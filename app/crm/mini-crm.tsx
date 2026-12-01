@@ -168,7 +168,7 @@ export default function MiniCrm({ intelEnabled = false, intelMode = 'demo', inte
           </div>)}
           <div className="crm-nav-group">
             <div className="crm-nav-label">CASSIELLOS OS</div>
-            <button type="button" className="crm-nav-btn" onClick={()=>window.location.assign('https://independencia-ou-morte-cassiellos-projects.vercel.app/')}><Icon name="briefcase"/><span>TaskFlow</span><Icon name="arrow" size={15}/></button>
+            <button type="button" className="crm-nav-btn" onClick={()=>window.location.assign('https://cassiellos-taskflow.vercel.app/')}><Icon name="briefcase"/><span>TaskFlow</span><Icon name="arrow" size={15}/></button>
           </div>
           {intelEnabled&&<div className="crm-nav-group">
             <div className="crm-nav-label">INTELIGÊNCIA</div>
@@ -321,7 +321,7 @@ export default function MiniCrm({ intelEnabled = false, intelMode = 'demo', inte
             </div>
           </section>)}
           <section><h2>CASSIELLOS OS</h2><div className="crm-mobile-menu-grid">
-            <button type="button" onClick={()=>window.location.assign('https://independencia-ou-morte-cassiellos-projects.vercel.app/')}><Icon name="briefcase" size={19}/><span>TaskFlow</span><Icon name="arrow" size={15}/></button>
+            <button type="button" onClick={()=>window.location.assign('https://cassiellos-taskflow.vercel.app/')}><Icon name="briefcase" size={19}/><span>TaskFlow</span><Icon name="arrow" size={15}/></button>
           </div></section>
           {intelEnabled&&<section><h2>INTELIGÊNCIA</h2><div className="crm-mobile-menu-grid">
             {intelNavigation.map(item=><button type="button" key={item.id} data-active={view===item.id} onClick={()=>openView(item.id)}>
