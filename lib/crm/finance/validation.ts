@@ -1,3 +1,4 @@
+import { parseBrazilianWhatsapp } from '../whatsapp'
 import {
   INVOICE_STATUS, PERIODICITIES, SOURCE_STATUS, isCategoryOf, isFormalizationStatus, isServiceStatus, type FormalizationStatus, type ServiceStatus, isValidDate, isValidMonth, monthDiff, monthOf, parseMoneyToCents,
   type Direction, type InvoiceStatus, type Periodicity, type SourceStatus,
@@ -19,7 +20,7 @@ export function text(value: unknown, max: number): string | null | undefined {
   return s.length > max ? undefined : s
 }
 
-export type ClientInput = { name: string; company: string | null; notes: string }
+export type ClientInput = { name: string; company: string | null; notes: string; whatsapp?: string | null }
 export function validateClient(d: Record<string, unknown>): Valid<ClientInput> {
   const name = text(d.name, 160)
   if (!name || name.length < 2) return fail('INVALID_NAME', 'name')
@@ -27,7 +28,10 @@ export function validateClient(d: Record<string, unknown>): Valid<ClientInput> {
   if (company === undefined) return fail('INVALID_COMPANY', 'company')
   const notes = text(d.notes, 2000)
   if (notes === undefined) return fail('INVALID_NOTES', 'notes')
-  return { ok: true, value: { name, company, notes: notes ?? '' } }
+  const rawPhone = text(d.whatsapp, 40)
+  const phone = rawPhone ? parseBrazilianWhatsapp(rawPhone) : null
+  if (rawPhone === undefined || (rawPhone && !phone)) return fail('INVALID_WHATSAPP', 'whatsapp')
+  return { ok: true, value: { name, company, notes: notes ?? '', ...(d.whatsapp !== undefined ? { whatsapp: phone?.e164Digits ?? null } : {}) } }
 }
 
 export type SourceInput = {

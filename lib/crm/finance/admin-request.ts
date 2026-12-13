@@ -32,6 +32,7 @@ export type FinanceAdminRequest = {
 export type FinanceAdminDeps = {
   pool: FinancePool
   now?: () => Date
+  onSettlement?: (settlementId: string) => void
   log?: (event: string, details: Record<string, unknown>) => void
 }
 
@@ -151,7 +152,10 @@ export async function handleFinanceAdmin(deps: FinanceAdminDeps, req: FinanceAdm
       case 'settle': {
         const v = validateSettlement(d, today)
         if (!v.ok) return bad(v.error, 400, { field: v.field })
-        const r = await recordSettlement(deps.pool, v.value, actor)
+        const r = await recordSettlement(deps.pool, v.value, actor, { today })
+        if (!r.duplicate) {
+          try { deps.onSettlement?.(r.id) } catch { log('settlement_notice_schedule_failed', { id: r.id }) }
+        }
         log(r.duplicate ? 'settlement_duplicate_ignored' : 'settlement_recorded', { id: r.id, entryId: v.value.entryId })
         return { status: 200, body: { ok: true, ...r } }
       }

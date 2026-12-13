@@ -7,7 +7,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
  * link do Meet, dados financeiros ou modelo do WhatsApp. A tela bloqueada
  * pode exibir o primeiro nome; o painel administrativo avisa sobre isso.
  */
-export type NotificationKind = 'lead_created' | 'meeting_confirmed' | 'meeting_whatsapp_ready' | 'test'
+export type NotificationKind = 'lead_created' | 'meeting_confirmed' | 'meeting_whatsapp_ready' | 'finance_received' | 'finance_due' | 'test'
 /** Only fixed, fictitious samples; no lead/appointment is created for a preview push. */
 export type PushDemoVariant = 'generic' | 'meeting' | 'whatsapp'
 export function isPushDemoVariant(value: unknown): value is PushDemoVariant {
@@ -27,6 +27,8 @@ export const NOTIFICATION_TEXT: Readonly<Record<NotificationKind, { title: strin
     title: '💬 Enviar WhatsApp',
     body: 'Enviar confirmação da reunião.',
   },
+  finance_received: { title: 'Pagamento recebido', body: 'Abra o Financeiro do CRM para ver a confirmação.' },
+  finance_due: { title: 'Cobrança perto do vencimento', body: 'Abra o CRM para copiar a mensagem de cobrança.' },
   test: {
     title: '✅ Teste de notificações',
     body: 'Notificações funcionando.',
