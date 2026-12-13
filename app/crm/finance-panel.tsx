@@ -66,6 +66,7 @@ const ERRORS: Record<string, string> = {
   INVALID_START_DATE: 'Data de início inválida.', INVALID_END_DATE: 'Data de término inválida (não pode ser antes do início).', INVALID_DUE_DAY: 'Dia de vencimento entre 1 e 31.',
   INVALID_WHATSAPP: 'Informe um WhatsApp brasileiro com DDD ou deixe o campo vazio.',
   INVALID_GENERATE_FROM: 'O mês inicial de cobrança deve estar entre o início e o término.', INVALID_SETTLED_ON: 'Data inválida (não pode ser futura).',
+  FINAL_PAYMENT_EXPENSE_ONLY: 'A quitação pelo valor real está disponível apenas para despesas.',
   INVALID_IDEMPOTENCY_KEY: 'Abra o formulário de novo.', AMOUNT_EXCEEDS_BALANCE: 'O valor é maior que o saldo em aberto.', ENTRY_ALREADY_SETTLED: 'Este lançamento já está quitado.',
   ENTRY_CANCELLED: 'Lançamento cancelado.', ENTRY_HAS_SETTLEMENTS: 'Há movimentos registrados: estorne-os antes.', IDEMPOTENCY_KEY_REUSED: 'Movimento já registrado com outros dados. Abra o formulário de novo.',
   REASON_REQUIRED: 'Informe o motivo (mínimo 3 caracteres).', SOURCE_ENDED: 'Contrato encerrado não pode ser reativado.', INVALID_DUE_DATE: 'Vencimento inválido.',
@@ -1152,25 +1153,40 @@ function SourceDialog({ dialog, clients, today, adminAvailable, onClose, post, b
   </Modal>
 }
 
+const PAYMENT_METHODS = ['Pix', 'Cartão de crédito', 'Cartão de débito', 'Dinheiro', 'Boleto', 'Transferência bancária']
+
 function SettleDialog({ dialog, today, onClose, post, busy }: { dialog: { entry: Entry; key: string }; today: string; onClose: () => void; post: PostFn; busy: boolean }) {
   const e = dialog.entry
-  const [f, setF] = useState({ amount: centsToInput(e.remainingCents), settledOn: today, method: '', notes: '' })
+  const isExpense = e.direction === 'out'
+  const [f, setF] = useState({ amount: isExpense ? '' : centsToInput(e.remainingCents), settledOn: today, method: '', notes: '' })
+  const [finalExpense, setFinalExpense] = useState(isExpense)
+  const [otherMethod, setOtherMethod] = useState('')
   const cents = parseMoneyToCents(f.amount)
+  const partial = !finalExpense && cents && cents < e.remainingCents
   const submit = async (ev: FormEvent) => {
     ev.preventDefault()
-    // A chave nasce ao abrir o formulário: toque duplo ou reenvio após falha de rede não duplicam o movimento.
-    if (await post({ action: 'settle', entryId: e.id, idempotencyKey: dialog.key, ...f }, e.direction === 'in' ? 'Recebimento registrado.' : 'Pagamento registrado.')) onClose()
+    if (!cents || (!finalExpense && cents > e.remainingCents) || (f.method === 'other' && !otherMethod.trim())) return
+    // A chave permanece estável após falha de rede: o mesmo pagamento não é registrado duas vezes.
+    if (await post({ action: 'settle', entryId: e.id, idempotencyKey: dialog.key, ...f,
+      method: f.method === 'other' ? otherMethod.trim() : f.method, finalExpensePayment: isExpense && finalExpense,
+    }, isExpense ? 'Pagamento registrado.' : 'Recebimento registrado.')) onClose()
   }
-  return <Modal title={e.direction === 'in' ? 'Registrar recebimento' : 'Registrar pagamento'} onClose={onClose}>
-    <p className="crm-fin-modal-sub">{e.description} · competência {monthLabel(e.competenceMonth)} · saldo {formatCents(e.remainingCents)}</p>
+  return <Modal title={isExpense ? 'Registrar pagamento' : 'Registrar recebimento'} onClose={onClose}>
+    <p className="crm-fin-modal-sub">{e.description} · competência {monthLabel(e.competenceMonth)} · {isExpense ? 'saldo de referência ' : 'saldo '}{formatCents(e.remainingCents)}</p>
     <form className="crm-fin-form" onSubmit={submit}>
-      <Field label="Valor efetivo (R$)" hint={cents && cents < e.remainingCents ? 'Parcial: restará ' + formatCents(e.remainingCents - cents) : undefined}>
+      <Field label={isExpense ? 'Valor efetivamente pago (R$)' : 'Valor efetivo (R$)'} hint={partial ? 'Parcial: restará ' + formatCents(e.remainingCents - cents) : undefined}>
         <MoneyInput name="amount" value={f.amount} onChange={amount => setF({ ...f, amount })}/></Field>
-      <Field label={e.direction === 'in' ? 'Data em que entrou' : 'Data em que saiu'}><input type="date" required max={today} value={f.settledOn} onChange={ev => setF({ ...f, settledOn: ev.target.value })}/></Field>
-      <Field label="Forma (opcional)"><input maxLength={60} placeholder="PIX, boleto, cartão…" value={f.method} onChange={ev => setF({ ...f, method: ev.target.value })}/></Field>
+      <Field label={isExpense ? 'Data em que saiu' : 'Data em que entrou'}><input type="date" required max={today} value={f.settledOn} onChange={ev => setF({ ...f, settledOn: ev.target.value })}/></Field>
+      {isExpense && <label className="crm-fin-check" data-wide><input type="checkbox" checked={finalExpense} onChange={ev => setFinalExpense(ev.target.checked)}/>Quitar pelo valor informado. Desmarque para registrar só uma parte.</label>}
+      <Field label="Forma de pagamento (opcional)"><select value={f.method} onChange={ev => setF({ ...f, method: ev.target.value })}>
+        <option value="">Selecione</option>
+        {PAYMENT_METHODS.map(method => <option key={method} value={method}>{method}</option>)}
+        <option value="other">Outra forma</option>
+      </select></Field>
+      {f.method === 'other' && <Field label="Qual forma?"><input required maxLength={60} value={otherMethod} onChange={ev => setOtherMethod(ev.target.value)}/></Field>}
       <Field label="Observações" wide><input maxLength={500} value={f.notes} onChange={ev => setF({ ...f, notes: ev.target.value })}/></Field>
       <div className="crm-modal-actions"><button type="button" className="crm-btn" onClick={onClose}>Cancelar</button>
-        <button className="crm-btn crm-btn-primary" disabled={busy || !cents || cents > e.remainingCents}>Confirmar</button></div>
+        <button className="crm-btn crm-btn-primary" disabled={busy || !cents || (!finalExpense && cents > e.remainingCents) || (f.method === 'other' && !otherMethod.trim())}>Confirmar</button></div>
     </form>
   </Modal>
 }

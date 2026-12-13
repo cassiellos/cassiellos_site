@@ -169,6 +169,9 @@ describe('validação no servidor', () => {
   })
   it('recebimento: valor e data reais, nunca futura, chave de idempotência obrigatória', () => {
     assert.ok(validateSettlement({ entryId: ENTRY, amount: '800', settledOn: TODAY, idempotencyKey: KEY }, TODAY).ok)
+    assert.equal(validateSettlement({ entryId: ENTRY, amount: '121', settledOn: TODAY, idempotencyKey: KEY, finalExpensePayment: 'true' }, TODAY).ok, false)
+    const exact = validateSettlement({ entryId: ENTRY, amount: '121', settledOn: TODAY, idempotencyKey: KEY, finalExpensePayment: true }, TODAY)
+    assert.equal(exact.ok && exact.value.finalExpensePayment, true)
     assert.equal(validateSettlement({ entryId: ENTRY, amount: '800', settledOn: '2026-11-01', idempotencyKey: KEY }, TODAY).ok, false)
     assert.equal(validateSettlement({ entryId: ENTRY, amount: '800', settledOn: TODAY }, TODAY).ok, false)
     assert.equal(validateSettlement({ entryId: ENTRY, amount: '-1', settledOn: TODAY, idempotencyKey: KEY }, TODAY).ok, false)

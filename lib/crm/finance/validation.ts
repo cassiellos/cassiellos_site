@@ -154,10 +154,11 @@ export function validateProjectInput(d: Record<string, unknown>, today: string):
   return { ok: true, value: { source: v.value, deliveryDueDate: deadline, installments } }
 }
 
-export type SettlementInput = { entryId: string; amountCents: number; settledOn: string; method: string; notes: string; idempotencyKey: string }
+export type SettlementInput = { entryId: string; amountCents: number; settledOn: string; method: string; notes: string; idempotencyKey: string; finalExpensePayment?: boolean }
 /** Recebimento/pagamento REAL: valor e data efetivos; nunca no futuro; chave de idempotência obrigatória. */
 export function validateSettlement(d: Record<string, unknown>, today: string): Valid<SettlementInput> {
   if (!isUuid(d.entryId)) return fail('INVALID_ENTRY')
+  if (d.finalExpensePayment !== undefined && typeof d.finalExpensePayment !== 'boolean') return fail('INVALID_REQUEST', 'finalExpensePayment')
   if (!isUuid(d.idempotencyKey)) return fail('INVALID_IDEMPOTENCY_KEY')
   const amountCents = parseMoneyToCents(d.amount)
   if (amountCents === null) return fail('INVALID_AMOUNT', 'amount')
@@ -166,7 +167,7 @@ export function validateSettlement(d: Record<string, unknown>, today: string): V
   const notes = text(d.notes, 500)
   if (method === undefined) return fail('INVALID_METHOD', 'method')
   if (notes === undefined) return fail('INVALID_NOTES', 'notes')
-  return { ok: true, value: { entryId: d.entryId, amountCents, settledOn: d.settledOn, method: method ?? '', notes: notes ?? '', idempotencyKey: d.idempotencyKey.toLowerCase() } }
+  return { ok: true, value: { entryId: d.entryId, amountCents, settledOn: d.settledOn, method: method ?? '', notes: notes ?? '', idempotencyKey: d.idempotencyKey.toLowerCase(), ...(d.finalExpensePayment === true ? { finalExpensePayment: true } : {}) } }
 }
 
 export type InvoiceInput = { entryId: string; status: InvoiceStatus; number: string | null; issuedOn: string | null; externalRef: string | null; notes: string }

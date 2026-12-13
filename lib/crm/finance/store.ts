@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg'
 import {
-  todayInBrazil,
+  todayInBrazil, MAX_CENTS,
   INVOICE_STATUS, STATE_LABEL, addMonths, categoryLabel, competenceMonths, csvCell, csvMoney, dueDateFor, entryState,
   effectiveBusinessDueDate, overdueByBusinessDay,
   firstDay, lastDay, monthDiff, monthOf, monthlyEquivalentCents, type Direction, type EntryState, type FormalizationStatus, type InvoiceStatus,
@@ -387,8 +387,8 @@ export async function updateEntry(pool: FinancePool, entryId: string, amountCent
 
 /**
  * Registra um recebimento/pagamento REAL (parcial ou total). Idempotente pela chave: repetir a mesma requisição
- * devolve o movimento já gravado, sem duplicar. Nunca aceita valor acima do saldo em aberto nem data FUTURA
- * (o caixa não pode mostrar dinheiro antes de ele existir).
+ * devolve o movimento já gravado, sem duplicar. Só a quitação manual explícita de uma despesa pode ajustar
+ * o valor de referência do lançamento atual; a origem recorrente não muda. O caixa nunca aceita data futura.
  */
 export async function recordSettlement(pool: FinancePool, input: SettlementInput, actor: string, opts: { today?: string } = {}):
   Promise<{ id: string; duplicate: boolean; remainingCents: number }> {
@@ -401,14 +401,19 @@ export async function recordSettlement(pool: FinancePool, input: SettlementInput
  */
 export async function recordSettlementInTx(c: PoolClient, input: SettlementInput, actor: string, opts: { today?: string } = {}):
   Promise<{ id: string; duplicate: boolean; remainingCents: number }> {
-  const e = await c.query('SELECT status, amount_cents FROM crm.finance_entries WHERE id = $1 FOR UPDATE', [input.entryId])
+  const e = await c.query('SELECT status, direction, amount_cents FROM crm.finance_entries WHERE id = $1 FOR UPDATE', [input.entryId])
   if (!e.rowCount) throw new FinanceRuleError('NOT_FOUND', 404)
-  const existing = await c.query('SELECT id, entry_id, amount_cents FROM crm.finance_settlements WHERE idempotency_key = $1', [input.idempotencyKey])
+  const finalExpense = input.finalExpensePayment === true
+  if (finalExpense && e.rows[0].direction !== 'out') throw new FinanceRuleError('FINAL_PAYMENT_EXPENSE_ONLY', 400)
+  const existing = await c.query(`SELECT s.id, s.entry_id, s.amount_cents, EXISTS (
+    SELECT 1 FROM crm.finance_audit_log a WHERE a.entity = 'settlement' AND a.entity_id = s.id
+      AND a.action = 'recorded' AND a.details->>'finalExpensePayment' = 'true'
+  ) AS final_expense FROM crm.finance_settlements s WHERE s.idempotency_key = $1`, [input.idempotencyKey])
   const settled = await activeSettled(c, input.entryId)
   const amount = num(e.rows[0].amount_cents)
   if (existing.rowCount) {
     const x = existing.rows[0]
-    if (x.entry_id !== input.entryId || num(x.amount_cents) !== input.amountCents) throw new FinanceRuleError('IDEMPOTENCY_KEY_REUSED')
+    if (x.entry_id !== input.entryId || num(x.amount_cents) !== input.amountCents || x.final_expense !== finalExpense) throw new FinanceRuleError('IDEMPOTENCY_KEY_REUSED')
     return { id: x.id, duplicate: true, remainingCents: Math.max(0, amount - settled) }
   }
   // Data futura nunca vira caixa (vale para qualquer origem: tela, integração ou script).
@@ -418,15 +423,23 @@ export async function recordSettlementInTx(c: PoolClient, input: SettlementInput
   if (e.rows[0].status === 'cancelled') throw new FinanceRuleError('ENTRY_CANCELLED')
   const remaining = amount - settled
   if (remaining <= 0) throw new FinanceRuleError('ENTRY_ALREADY_SETTLED')
-  if (input.amountCents > remaining) throw new FinanceRuleError('AMOUNT_EXCEEDS_BALANCE')
+  if (!finalExpense && input.amountCents > remaining) throw new FinanceRuleError('AMOUNT_EXCEEDS_BALANCE')
+  const actualTotal = finalExpense ? settled + input.amountCents : amount
+  if (actualTotal > MAX_CENTS) throw new FinanceRuleError('INVALID_AMOUNT', 400)
   const ins = await c.query(
     `INSERT INTO crm.finance_settlements (entry_id, amount_cents, settled_on, method, notes, idempotency_key, created_by)
      VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (idempotency_key) DO NOTHING RETURNING id`,
     [input.entryId, input.amountCents, input.settledOn, input.method, input.notes, input.idempotencyKey, actor])
   if (!ins.rowCount) throw new FinanceRuleError('IDEMPOTENCY_KEY_REUSED')
   const id = ins.rows[0].id as string
-  await audit(c, 'settlement', id, 'recorded', actor, { entryId: input.entryId, amountCents: input.amountCents, settledOn: input.settledOn })
-  return { id, duplicate: false, remainingCents: remaining - input.amountCents }
+  await audit(c, 'settlement', id, 'recorded', actor, { entryId: input.entryId, amountCents: input.amountCents, settledOn: input.settledOn, ...(finalExpense ? { finalExpensePayment: true } : {}) })
+  if (finalExpense && amount !== actualTotal) {
+    await c.query('UPDATE crm.finance_entries SET amount_cents = $2, updated_at = now() WHERE id = $1', [input.entryId, actualTotal])
+    await audit(c, 'entry', input.entryId, 'actual_expense_reconciled', actor, {
+      settlementId: id, referenceAmountCents: amount, actualAmountCents: actualTotal,
+    })
+  }
+  return { id, duplicate: false, remainingCents: actualTotal - settled - input.amountCents }
 }
 
 /** Estorno: o movimento continua no histórico, marcado como estornado (quem, quando, motivo). */
