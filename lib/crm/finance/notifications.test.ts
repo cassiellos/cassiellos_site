@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { collectionMessage, dueWithinWindow, enqueueFinanceDue, enqueueFinanceReceipt } from './notifications'
+import { collectionMessage, dueWithinWindow, enqueueFinanceDue, enqueueFinanceSettlementNotice, isFinanceReminderHour } from './notifications'
 import { validateClient } from './validation'
 import { notificationText } from '../push/messages'
 import type { Queryable } from '../push/store'
@@ -29,7 +29,7 @@ test('phone is optional, normalized for WhatsApp, and rejected if invalid', () =
 })
 
 test('lock screen text is generic even if display details are provided', () => {
-  for (const kind of ['finance_received', 'finance_due'] as const) {
+  for (const kind of ['finance_received', 'finance_paid', 'finance_due'] as const) {
     const text = notificationText(kind, { fullName: 'Empresa Restrita' })
     assert.doesNotMatch(JSON.stringify(text), /Restrita|R\$|https?:/)
   }
@@ -41,11 +41,16 @@ test('queues write notifications and deliveries together and use dedupe', async 
     calls.push([sql, params])
     return { rows: [{ id: 'opaque-id', due: '2026-12-19' }] }
   } } as unknown as Queryable
-  assert.deepEqual(await enqueueFinanceReceipt(pool, 'settlement-id', true), ['opaque-id'])
-  assert.match(calls[0][0], /e.direction = 'in'/)
+  assert.deepEqual(await enqueueFinanceSettlementNotice(pool, 'settlement-id', true), ['opaque-id'])
+  assert.match(calls[0][0], /CASE e.direction WHEN 'in' THEN 'finance_received' ELSE 'finance_paid'/)
   assert.match(calls[0][0], /ON CONFLICT \(dedupe_key\) DO NOTHING/)
   assert.match(calls[0][0], /INSERT INTO crm.push_deliveries/)
   assert.deepEqual(await enqueueFinanceDue(pool, '2026-12-18', false), ['opaque-id'])
   assert.deepEqual(JSON.parse(String(calls[2][1][0])), [{ id: 'opaque-id', raw_due: '2026-12-19', due: '2026-12-21' }])
   assert.equal(calls[2][1][1], false)
+})
+
+test('manual sweep outside 9h Brasília cannot create due notices', () => {
+  assert.equal(isFinanceReminderHour(new Date('2026-12-14T12:05:00Z')), true)
+  assert.equal(isFinanceReminderHour(new Date('2026-12-13T23:45:00Z')), false)
 })

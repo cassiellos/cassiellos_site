@@ -32,14 +32,22 @@ export function collectionMessage(input: { client?: string | null; description: 
   ].join('\n')
 }
 
-/** Pulls only the new manual settlement. Outgoing expenses, reversals and retries cannot generate an alert. */
-export async function enqueueFinanceReceipt(pool: Queryable, settlementId: string, pushReady: boolean): Promise<string[]> {
+export function isFinanceReminderHour(now: Date): boolean {
+  const hour = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'America/Sao_Paulo', hour: '2-digit', hourCycle: 'h23',
+  }).format(now)
+  return hour === '09'
+}
+
+/** One internal notice per settlement. Direction comes only from the recorded entry. */
+export async function enqueueFinanceSettlementNotice(pool: Queryable, settlementId: string, pushReady: boolean): Promise<string[]> {
   const r = await pool.query<{ id: string }>(
     `WITH added AS (
       INSERT INTO crm.push_notifications (kind, dedupe_key, is_test, finance_entry_id, finance_settlement_id)
-      SELECT 'finance_received', 'finance_received:' || s.id::text, false, e.id, s.id
+      SELECT k.kind, k.kind || ':' || s.id::text, false, e.id, s.id
       FROM crm.finance_settlements s JOIN crm.finance_entries e ON e.id = s.entry_id
-      WHERE s.id = $1 AND s.reversed_at IS NULL AND e.direction = 'in' AND e.status = 'open'
+      CROSS JOIN LATERAL (SELECT CASE e.direction WHEN 'in' THEN 'finance_received' ELSE 'finance_paid' END AS kind) k
+      WHERE s.id = $1 AND s.reversed_at IS NULL AND e.direction IN ('in', 'out') AND e.status = 'open'
       ON CONFLICT (dedupe_key) DO NOTHING RETURNING id
     ), deliveries AS (
       INSERT INTO crm.push_deliveries (notification_id, subscription_id)
@@ -80,7 +88,7 @@ export async function enqueueFinanceDue(pool: Queryable, today: string, pushRead
 }
 
 type EventRow = {
-  kind: 'finance_received' | 'finance_due'; client: string | null; description: string; category: string
+  kind: 'finance_received' | 'finance_paid' | 'finance_due'; client: string | null; description: string; category: string
   nominal_due: string; expected_due: string | null; whatsapp: string | null; cents: string
   status: string; remaining: string; settled_on: string | null; reversed: boolean
 }
@@ -93,10 +101,11 @@ export async function loadFinanceNotice(pool: Queryable, id: string) {
       FROM crm.push_notifications n JOIN crm.finance_entries e ON e.id = n.finance_entry_id
       LEFT JOIN crm.finance_clients cl ON cl.id = e.client_id
       LEFT JOIN crm.finance_settlements s ON s.id = n.finance_settlement_id AND s.entry_id = e.id
-      WHERE n.id = $1 AND e.direction = 'in' AND n.kind IN ('finance_received', 'finance_due')`, [id])).rows[0]
+      WHERE n.id = $1 AND ((e.direction = 'in' AND n.kind IN ('finance_received', 'finance_due'))
+         OR (e.direction = 'out' AND n.kind = 'finance_paid'))`, [id])).rows[0]
   if (!row) return null
   const common = { client: row.client, description: row.description, category: categoryLabel(row.category) }
-  if (row.kind === 'finance_received') return {
+  if (row.kind === 'finance_received' || row.kind === 'finance_paid') return {
     ...common, kind: row.kind, current: row.status === 'open' && !row.reversed && Boolean(row.settled_on),
     amount: formatCents(Number(row.cents)), date: row.settled_on ? displayDate(row.settled_on) : '',
   } as const
