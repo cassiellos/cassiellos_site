@@ -104,6 +104,7 @@ export async function createClient(pool: FinancePool, input: ClientInput, actor:
   return tx(pool, async c => {
     const { rows } = await c.query('INSERT INTO crm.finance_clients (name, company, notes) VALUES ($1, $2, $3) RETURNING id',
       [input.name, input.company, input.notes])
+    if (input.whatsapp) await c.query('UPDATE crm.finance_clients SET whatsapp = $2 WHERE id = $1', [rows[0].id, input.whatsapp])
     await audit(c, 'client', rows[0].id, 'created', actor)
     return rows[0].id as string
   })
@@ -113,6 +114,7 @@ export async function updateClient(pool: FinancePool, id: string, input: ClientI
     const r = await c.query('UPDATE crm.finance_clients SET name = $2, company = $3, notes = $4, updated_at = now() WHERE id = $1',
       [id, input.name, input.company, input.notes])
     if (!r.rowCount) throw new FinanceRuleError('NOT_FOUND', 404)
+    if (input.whatsapp !== undefined) await c.query('UPDATE crm.finance_clients SET whatsapp = $2 WHERE id = $1', [id, input.whatsapp])
     await audit(c, 'client', id, 'updated', actor)
   })
 }
@@ -634,11 +636,11 @@ export async function loadFinanceOverview(pool: FinancePool, f: Filters, today: 
     const share = sharingQuery.rows[0] ?? {}
 
     const clients = (await c.query(
-      `SELECT cl.id, cl.name, cl.company, cl.notes, cl.archived_at, cl.created_at,
+      `SELECT cl.id, cl.name, cl.company, to_jsonb(cl)->>'whatsapp' AS whatsapp, cl.notes, cl.archived_at, cl.created_at,
               (SELECT count(*) FROM crm.finance_sources s WHERE s.client_id = cl.id AND s.direction = 'in') AS contracts,
               (SELECT count(*) FROM crm.finance_sources s WHERE s.client_id = cl.id AND s.direction = 'in' AND s.status = 'active') AS active_contracts
          FROM crm.finance_clients cl ORDER BY cl.archived_at NULLS FIRST, lower(cl.name) LIMIT 2000`)).rows.map(r => ({
-      id: r.id, name: r.name, company: r.company, notes: r.notes, archived: !!r.archived_at, createdAt: iso(r.created_at),
+      id: r.id, name: r.name, company: r.company, whatsapp: r.whatsapp, notes: r.notes, archived: !!r.archived_at, createdAt: iso(r.created_at),
       contracts: num(r.contracts), activeContracts: num(r.active_contracts),
     }))
     const adminStatusAvailable = await hasAdminStatusColumns(c)

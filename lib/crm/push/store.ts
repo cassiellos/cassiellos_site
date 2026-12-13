@@ -1,4 +1,5 @@
 import type { Pool } from 'pg'
+import { financeNoticeStillValid } from '../finance/notifications'
 import { validateWhatsappTemplate, DEFAULT_WHATSAPP_TEMPLATE } from '../whatsapp-message'
 import { buildPushPayload, isPushDemoVariant, type PushDisplayDetails, type NotificationKind } from './messages'
 import { b64url, pushHostOf, sendWebPush, type FetchLike, type PushOutcome, type VapidKeys } from './web-push'
@@ -303,6 +304,7 @@ async function blockReason(pool: Queryable, c: Claimed): Promise<string | null> 
     if (a.status !== 'confirmed' && a.status !== 'pending') return 'MEETING_CANCELLED'
     if (a.ended) return 'MEETING_ENDED'
   }
+  if ((c.kind === 'finance_received' || c.kind === 'finance_due') && !(await financeNoticeStillValid(pool, c.notification_id))) return 'FINANCE_NOTICE_OUTDATED'
   if (c.kind === 'lead_created' && !(await pool.query('SELECT 1 FROM crm.leads WHERE id = $1', [c.lead_id])).rowCount) return 'LEAD_NOT_FOUND'
   return null
 }
@@ -479,6 +481,7 @@ export async function resolveNotification(pool: Queryable, notificationId: strin
     `UPDATE crm.push_notifications SET opened_at = COALESCE(opened_at, now()) WHERE id = $1
      RETURNING kind, lead_id, appointment_id`, [notificationId])).rows[0]
   if (!n) return '/crm'
+  if (n.kind === 'finance_received' || n.kind === 'finance_due') return '/crm/notificacoes/financeiro/' + notificationId
   if (n.kind === 'lead_created' && n.lead_id) return '/crm?lead=' + n.lead_id
   if (n.kind === 'meeting_confirmed' && n.appointment_id) return '/crm/reuniao/' + n.appointment_id
   if (n.kind === 'meeting_whatsapp_ready' && n.appointment_id) return '/crm/reuniao/' + n.appointment_id + '/whatsapp'

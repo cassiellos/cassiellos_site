@@ -1,0 +1,7 @@
+# Avisos financeiros internos
+- Os lançamentos de entrada baixados manualmente passam a gerar um aviso por movimento. Despesas, baixas duplicadas e estornos não geram confirmação. A falha na notificação não desfaz o lançamento financeiro.
+- O CRM verifica recebíveis abertos diariamente às 09h de Brasília (12h UTC). Janela: vencimento efetivo até três dias corridos, incluindo o dia de vencimento. Usa os dias úteis já definidos pelo Financeiro e avisa uma vez por lançamento e vencimento. Após uma baixa parcial, a cobrança usa só o saldo.
+- Notificações → Histórico → aviso financeiro abre os detalhes após login. Para cobranças, copie o texto ou abra o WhatsApp com a mensagem pronta. Nenhuma mensagem é enviada pelo CRM. O número é opcional em Financeiro → Clientes.
+- O push reutiliza a configuração e os aparelhos já autorizados. Tela bloqueada não recebe cliente, valor, telefone, texto de cobrança ou link de WhatsApp. Sem push habilitado, o aviso permanece no histórico.
+- Antes do deploy em `crm-production`, aplicar `0022_finance_notifications.sql` exclusivamente na base correspondente ao CRM. A rotina exige `CRON_SECRET` da Vercel, já usado pelo projeto. Não levar o cron para a branch do site institucional. Não testar com baixa ou cobrança de cliente real.
+- Rollback de aplicação: voltar ao deployment anterior. A migração é aditiva para registros preexistentes; não remover colunas/avisos automaticamente durante rollback.

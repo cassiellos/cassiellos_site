@@ -28,7 +28,7 @@ type Entry = {
   invoice: { status: keyof typeof INVOICE_STATUS; label: string; number: string | null; issuedOn: string | null; externalRef: string | null; notes: string; recorded: boolean } | null
   settlements: Settlement[]
 }
-type Client = { id: string; name: string; company: string | null; notes: string; archived: boolean; contracts: number; activeContracts: number }
+type Client = { id: string; name: string; company: string | null; whatsapp?: string | null; notes: string; archived: boolean; contracts: number; activeContracts: number }
 type Source = {
   id: string; direction: Dir; clientId: string | null; clientName: string | null; category: string; categoryLabel: string; description: string
   supplier: string | null; amountCents: number; periodicity: keyof typeof PERIODICITIES; costKind: 'fixed' | 'variable' | null; startDate: string
@@ -64,6 +64,7 @@ const ERRORS: Record<string, string> = {
   INVALID_CATEGORY: 'Selecione a categoria.', INVALID_DESCRIPTION: 'Informe a descrição (mínimo 2 caracteres).', INVALID_SUPPLIER: 'Fornecedor muito longo.',
   INVALID_AMOUNT: 'Valor inválido. Use o formato 1.234,56 (maior que zero).', INVALID_PERIODICITY: 'Selecione a periodicidade.', INVALID_COST_KIND: 'Indique se a despesa é fixa ou variável.',
   INVALID_START_DATE: 'Data de início inválida.', INVALID_END_DATE: 'Data de término inválida (não pode ser antes do início).', INVALID_DUE_DAY: 'Dia de vencimento entre 1 e 31.',
+  INVALID_WHATSAPP: 'Informe um WhatsApp brasileiro com DDD ou deixe o campo vazio.',
   INVALID_GENERATE_FROM: 'O mês inicial de cobrança deve estar entre o início e o término.', INVALID_SETTLED_ON: 'Data inválida (não pode ser futura).',
   INVALID_IDEMPOTENCY_KEY: 'Abra o formulário de novo.', AMOUNT_EXCEEDS_BALANCE: 'O valor é maior que o saldo em aberto.', ENTRY_ALREADY_SETTLED: 'Este lançamento já está quitado.',
   ENTRY_CANCELLED: 'Lançamento cancelado.', ENTRY_HAS_SETTLEMENTS: 'Há movimentos registrados: estorne-os antes.', IDEMPOTENCY_KEY_REUSED: 'Movimento já registrado com outros dados. Abra o formulário de novo.',
@@ -975,7 +976,7 @@ type PostFn = (b: Record<string, unknown>, ok: string) => Promise<boolean>
 
 function ClientDialog({ dialog, onClose, post, busy }: { dialog: { client?: Client }; onClose: () => void; post: PostFn; busy: boolean }) {
   const c = dialog.client
-  const [f, setF] = useState({ name: c?.name ?? '', company: c?.company ?? '', notes: c?.notes ?? '' })
+  const [f, setF] = useState({ name: c?.name ?? '', company: c?.company ?? '', whatsapp: c?.whatsapp ?? '', notes: c?.notes ?? '' })
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (await post({ action: c ? 'client_update' : 'client_create', id: c?.id, ...f }, c ? 'Cliente atualizado.' : 'Cliente cadastrado.')) onClose()
@@ -984,6 +985,7 @@ function ClientDialog({ dialog, onClose, post, busy }: { dialog: { client?: Clie
     <form className="crm-fin-form" onSubmit={submit}>
       <Field label="Nome do cliente" wide><input required minLength={2} maxLength={160} value={f.name} onChange={e => setF({ ...f, name: e.target.value })}/></Field>
       <Field label="Empresa" wide><input maxLength={160} value={f.company} onChange={e => setF({ ...f, company: e.target.value })}/></Field>
+      <Field label="WhatsApp para cobranças (opcional)" wide><input type="tel" autoComplete="tel" maxLength={40} placeholder="(31) 99999-9999" value={f.whatsapp} onChange={e => setF({ ...f, whatsapp: e.target.value })}/></Field>
       <Field label="Observações" wide><textarea maxLength={2000} rows={3} value={f.notes} onChange={e => setF({ ...f, notes: e.target.value })}/></Field>
       <div className="crm-modal-actions"><button type="button" className="crm-btn" onClick={onClose}>Cancelar</button><button className="crm-btn crm-btn-primary" disabled={busy}>Salvar</button></div>
     </form>
