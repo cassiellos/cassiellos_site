@@ -1,4 +1,6 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { after, NextRequest, NextResponse } from 'next/server'
+import { pushRuntimeDeps } from '@/lib/crm/push/runtime'
+import { dispatchQueuedFinancePayments } from '@/lib/crm/push/store'
 import { timingSafeEqual } from 'node:crypto'
 import { getCrmPool } from '@/lib/crm/db'
 import { isCrmRuntimeEnabled } from '@/lib/crm/runtime-env'
@@ -41,6 +43,13 @@ async function run(request: NextRequest) {
   const secret = process.env.COMMS_SWEEP_SECRET?.trim()
   if (!secret || secret.length < 32) return json({ error: 'NOT_FOUND' }, 404)
   if (!authorized(request.headers.get('authorization'), secret)) return json({ error: 'FORBIDDEN' }, 403)
+
+  // Reuse the existing authenticated job to recover queued payment notices without
+  // sending other push kinds, changing email behavior, or adding a cron invocation.
+  after(async () => {
+    try { await dispatchQueuedFinancePayments(pushRuntimeDeps()) }
+    catch { console.warn(JSON.stringify({ scope: 'web_push', event: 'finance_paid_retry_failed' })) }
+  })
 
   const config = readEmailConfig()
   try {

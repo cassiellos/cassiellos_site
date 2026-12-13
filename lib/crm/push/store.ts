@@ -304,7 +304,7 @@ async function blockReason(pool: Queryable, c: Claimed): Promise<string | null> 
     if (a.status !== 'confirmed' && a.status !== 'pending') return 'MEETING_CANCELLED'
     if (a.ended) return 'MEETING_ENDED'
   }
-  if ((c.kind === 'finance_received' || c.kind === 'finance_due') && !(await financeNoticeStillValid(pool, c.notification_id))) return 'FINANCE_NOTICE_OUTDATED'
+  if ((c.kind === 'finance_received' || c.kind === 'finance_paid' || c.kind === 'finance_due') && !(await financeNoticeStillValid(pool, c.notification_id))) return 'FINANCE_NOTICE_OUTDATED'
   if (c.kind === 'lead_created' && !(await pool.query('SELECT 1 FROM crm.leads WHERE id = $1', [c.lead_id])).rowCount) return 'LEAD_NOT_FOUND'
   return null
 }
@@ -455,6 +455,19 @@ export async function sweepPushQueue(deps: PushDeps, opts: { limit?: number; ski
   return due.rows.length
 }
 
+/** Execução manual de fora do horário da cobrança: apenas saídas já enfileiradas. */
+export async function dispatchQueuedFinancePayments(deps: PushDeps): Promise<number> {
+  if (!deps.env().ready) return 0
+  const result = await deps.pool.query<{ id: string }>(
+    `SELECT n.id FROM crm.push_notifications n
+      WHERE n.kind = 'finance_paid' AND EXISTS (
+        SELECT 1 FROM crm.push_deliveries d WHERE d.notification_id = n.id
+          AND d.status IN ('pending', 'retry') AND d.next_attempt_at <= now())
+      ORDER BY n.created_at LIMIT 20`)
+  if (result.rows.length) await dispatchNotifications(deps, result.rows.map(r => r.id), { inlineRetries: 0 })
+  return result.rows.length
+}
+
 /** Trabalho de um evento: envio em ordem + manutenção. Nunca lança. */
 export async function deliverAfterEvent(deps: PushDeps, ids: string[]): Promise<void> {
   const log = deps.log ?? defaultLog
@@ -481,7 +494,7 @@ export async function resolveNotification(pool: Queryable, notificationId: strin
     `UPDATE crm.push_notifications SET opened_at = COALESCE(opened_at, now()) WHERE id = $1
      RETURNING kind, lead_id, appointment_id`, [notificationId])).rows[0]
   if (!n) return '/crm'
-  if (n.kind === 'finance_received' || n.kind === 'finance_due') return '/crm/notificacoes/financeiro/' + notificationId
+  if (n.kind === 'finance_received' || n.kind === 'finance_paid' || n.kind === 'finance_due') return '/crm/notificacoes/financeiro/' + notificationId
   if (n.kind === 'lead_created' && n.lead_id) return '/crm?lead=' + n.lead_id
   if (n.kind === 'meeting_confirmed' && n.appointment_id) return '/crm/reuniao/' + n.appointment_id
   if (n.kind === 'meeting_whatsapp_ready' && n.appointment_id) return '/crm/reuniao/' + n.appointment_id + '/whatsapp'
