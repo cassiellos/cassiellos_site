@@ -115,6 +115,39 @@ describe('Financeiro — banco real descartável', { skip }, () => {
     assert.equal((await post('settle', { entryId: oct.id, amount: '1', settledOn: '2026-10-30', idempotencyKey: randomUUID() }, 409)).error, 'ENTRY_ALREADY_SETTLED')
   })
 
+  it('baixa final de despesa usa o real acima ou abaixo da referência e não muda a recorrência', async () => {
+    const s = await expense({ category: 'software', description: 'Ferramenta em dólar fictícia', amount: '120',
+      periodicity: 'monthly', startDate: '2026-09-01', generateFrom: '2026-09' })
+    const [sept, oct, nov] = entriesOf(await view({ month: '2026-10', source: s }), s)
+    const key = randomUUID()
+    const payload = { entryId: sept.id, amount: '119', settledOn: '2026-09-15', idempotencyKey: key, method: 'Pix', finalExpensePayment: true }
+    const [first, retry] = await Promise.all([post('settle', payload), post('settle', payload)])
+    assert.deepEqual([first.remainingCents, retry.remainingCents], [0, 0])
+    assert.equal([first, retry].filter(r => !r.duplicate).length, 1)
+    const plus = await post('settle', { ...payload, entryId: oct.id, amount: '121', settledOn: '2026-10-15', idempotencyKey: randomUUID(), method: 'Cartão de crédito' })
+    assert.equal(plus.remainingCents, 0)
+    const rows = (await pool.query(
+      'SELECT id, amount_cents::int FROM crm.finance_entries WHERE id = ANY($1::uuid[]) ORDER BY competence_month',
+      [[sept.id, oct.id, nov.id]])).rows
+    assert.deepEqual(rows.map(r => r.amount_cents), [11900, 12100, 12000])
+    const source = (await pool.query('SELECT amount_cents::int FROM crm.finance_sources WHERE id=$1', [s])).rows[0]
+    assert.equal(source.amount_cents, 12000)
+    const audit = (await pool.query(
+      "SELECT details FROM crm.finance_audit_log WHERE entity_id=$1 AND action='actual_expense_reconciled'", [sept.id])).rows
+    assert.equal(audit.length, 1)
+    assert.equal(audit[0].details.referenceAmountCents, 12000)
+    assert.equal(audit[0].details.actualAmountCents, 11900)
+  })
+
+  it('opção de quitação de despesa não altera recebíveis nem o modo parcial', async () => {
+    const c = await client('Guarda')
+    const s = await contract(c, { category: 'hosting', description: 'Hospedagem teste', amount: '120', periodicity: 'monthly', startDate: '2026-10-01' })
+    const e = entriesOf(await view({ month: '2026-10', client: c }), s)[0]
+    const r = await post('settle', { entryId: e.id, amount: '121', settledOn: '2026-10-15', idempotencyKey: randomUUID(), finalExpensePayment: true }, 400)
+    assert.equal(r.error, 'FINAL_PAYMENT_EXPENSE_ONLY')
+    assert.equal((await settle(e.id, '119', '2026-10-15')).remainingCents, 100)
+  })
+
   it('idempotência: a mesma requisição repetida (inclusive simultânea) registra UM movimento', async () => {
     const c = await client('Idem')
     const s = await contract(c, { category: 'hosting', description: 'Hospedagem idem', amount: '300', periodicity: 'monthly', startDate: '2026-10-01' })
