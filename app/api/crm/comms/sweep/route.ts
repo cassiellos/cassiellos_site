@@ -1,5 +1,6 @@
 import { after, NextRequest, NextResponse } from 'next/server'
 import { pushRuntimeDeps } from '@/lib/crm/push/runtime'
+import { enqueueOverdueDigest } from '@/lib/crm/finance/overdue-notifications'
 import { dispatchQueuedFinancePayments } from '@/lib/crm/push/store'
 import { timingSafeEqual } from 'node:crypto'
 import { getCrmPool } from '@/lib/crm/db'
@@ -47,7 +48,14 @@ async function run(request: NextRequest) {
   // Reuse the existing authenticated job to recover queued payment notices without
   // sending other push kinds, changing email behavior, or adding a cron invocation.
   after(async () => {
-    try { await dispatchQueuedFinancePayments(pushRuntimeDeps()) }
+    const deps = pushRuntimeDeps()
+    if (process.env.VERCEL_ENV === 'production' && deps.env().ready) {
+      try {
+        const deliveries = await enqueueOverdueDigest(deps.pool, new Date())
+        if (deliveries) console.info(JSON.stringify({ scope: 'web_push', event: 'finance_overdue_queued', deliveries }))
+      } catch { console.warn(JSON.stringify({ scope: 'web_push', event: 'finance_overdue_queue_failed' })) }
+    }
+    try { await dispatchQueuedFinancePayments(deps) }
     catch { console.warn(JSON.stringify({ scope: 'web_push', event: 'finance_paid_retry_failed' })) }
   })
 

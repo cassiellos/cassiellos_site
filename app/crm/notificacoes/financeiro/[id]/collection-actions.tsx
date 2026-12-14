@@ -1,8 +1,9 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 
 export function CollectionActions({ message, whatsappUrl }: { message: string; whatsappUrl: string | null }) {
+  const draftId = useId()
   const input = useRef<HTMLTextAreaElement>(null)
   const [result, setResult] = useState('')
   async function copy() {
@@ -16,8 +17,8 @@ export function CollectionActions({ message, whatsappUrl }: { message: string; w
     }
   }
   return <section>
-    <label htmlFor="collection-draft">Mensagem de cobrança</label>
-    <textarea id="collection-draft" ref={input} readOnly value={message} rows={8}
+    <label htmlFor={draftId}>Mensagem de cobrança</label>
+    <textarea id={draftId} ref={input} readOnly value={message} rows={8}
       style={{ display: 'block', width: '100%', resize: 'vertical', margin: '8px 0 12px' }}/>
     <button type="button" onClick={copy}>Copiar mensagem</button>
     {whatsappUrl ? <p><a href={whatsappUrl} target="_blank" rel="noopener noreferrer">Abrir no WhatsApp com a mensagem pronta</a></p>

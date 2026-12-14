@@ -1,3 +1,5 @@
+import { formatCents, todayInBrazil } from '../finance/model'
+import { listOverdueReceivables, overdueSlotKey } from '../finance/overdue-notifications'
 import type { Pool } from 'pg'
 import { loadFinanceNotice } from '../finance/notifications'
 import { validateWhatsappTemplate, DEFAULT_WHATSAPP_TEMPLATE } from '../whatsapp-message'
@@ -364,6 +366,16 @@ async function processDelivery(deps: PushDeps, deliveryId: string, inline: { lef
         fullName: notice.client, expenseLabel: notice.supplier?.trim() || notice.description,
         amount: notice.amount, dueDate: notice.kind === 'finance_due' ? notice.date : undefined,
       }
+    } else if (c.kind === 'finance_overdue') {
+      const now = new Date()
+      const rows = overdueSlotKey(now) === c.dedupe_key
+        ? await listOverdueReceivables(deps.pool, todayInBrazil(now))
+        : []
+      if (!rows.length) {
+        await finishDelivery(deps.pool, c.id, 'cancelled', { error: 'FINANCE_NOTICE_OUTDATED' })
+        return 'cancelled'
+      }
+      details = { overdueCount: rows.length, amount: formatCents(rows.reduce((sum, row) => sum + row.cents, 0)) }
     } else {
       details = await pushDisplayDetails(deps.pool, c)
     }
@@ -468,12 +480,12 @@ export async function sweepPushQueue(deps: PushDeps, opts: { limit?: number; ski
   return due.rows.length
 }
 
-/** Execução manual de fora do horário da cobrança: apenas saídas já enfileiradas. */
+/** Reprocessa só saídas e resumos de atraso enfileirados. */
 export async function dispatchQueuedFinancePayments(deps: PushDeps): Promise<number> {
   if (!deps.env().ready) return 0
   const result = await deps.pool.query<{ id: string }>(
     `SELECT n.id FROM crm.push_notifications n
-      WHERE n.kind = 'finance_paid' AND EXISTS (
+      WHERE n.kind IN ('finance_paid', 'finance_overdue') AND EXISTS (
         SELECT 1 FROM crm.push_deliveries d WHERE d.notification_id = n.id
           AND d.status IN ('pending', 'retry') AND d.next_attempt_at <= now())
       ORDER BY n.created_at LIMIT 20`)
@@ -508,6 +520,7 @@ export async function resolveNotification(pool: Queryable, notificationId: strin
      RETURNING kind, lead_id, appointment_id`, [notificationId])).rows[0]
   if (!n) return '/crm'
   if (n.kind === 'finance_received' || n.kind === 'finance_paid' || n.kind === 'finance_due') return '/crm/notificacoes/financeiro/' + notificationId
+  if (n.kind === 'finance_overdue') return '/crm/notificacoes/atrasos'
   if (n.kind === 'lead_created' && n.lead_id) return '/crm?lead=' + n.lead_id
   if (n.kind === 'meeting_confirmed' && n.appointment_id) return '/crm/reuniao/' + n.appointment_id
   if (n.kind === 'meeting_whatsapp_ready' && n.appointment_id) return '/crm/reuniao/' + n.appointment_id + '/whatsapp'
