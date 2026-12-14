@@ -12,6 +12,7 @@ import { getBookingForm } from '../booking-forms'
 import { confirmBookingRequest, type BookingSession } from '../booking-confirmation'
 import { DEFAULT_AVAILABILITY_RULES, listAvailableSlots, type AvailabilityRules } from '../availability/engine'
 import { saveLeadSubmission } from '../lead-intake'
+import { enqueueFinanceSettlementNotice } from '../finance/notifications'
 import { readPushEnv } from './config'
 import { confirmedMeetingFrom, newLeadFrom, queueThenDeliver } from './hooks'
 import { NOTIFICATION_TEXT, type PushPayload } from './messages'
@@ -128,6 +129,25 @@ describe('Web Push — fila, ordem, aparelhos e privacidade (PostgreSQL descart�
     assert.equal(p.g, svc.sent[1].payload.g, 'mesmo aviso lógico nos dois aparelhos')
     assert.equal(await resolveNotification(pool, p.g), '/crm?lead=' + lead.leadId)
     assert.ok((await q("SELECT opened_at FROM crm.push_notifications WHERE id = $1", [p.g]))[0].opened_at)
+  })
+
+  it('pagamento → valor da baixa e rótulo curto, sem notas nem novo disparo de confirmação', async () => {
+    await addDevice('Celular')
+    const svc = pushService()
+    const entry = (await q<{ id: string }>(`INSERT INTO crm.finance_entries
+      (direction, category, description, competence_month, due_date, amount_cents)
+      VALUES ('out', 'tools', 'Fornecedor — assinatura mensal', '2026-12-01', '2026-12-13', 11900) RETURNING id`))[0].id
+    const settlement = (await q<{ id: string }>(`INSERT INTO crm.finance_settlements
+      (entry_id, amount_cents, settled_on, idempotency_key, created_by, notes)
+      VALUES ($1, 12070, '2026-12-13', gen_random_uuid(), 'test', 'Nota que não deve sair') RETURNING id`, [entry]))[0].id
+    const ids = await enqueueFinanceSettlementNotice(pool, settlement, true)
+    await dispatchNotifications(deps(svc.fetch), ids)
+    assert.equal(svc.sent.length, 1)
+    assert.equal(svc.sent[0].payload.b, 'Fornecedor · R$ 120,70')
+    assert.ok(!JSON.stringify(svc.sent).includes('Nota que não deve sair'))
+    assert.deepEqual(await enqueueFinanceSettlementNotice(pool, settlement, true), [])
+    await dispatchNotifications(deps(svc.fetch), ids)
+    assert.equal(svc.sent.length, 1)
   })
 
   it('duplicidades: reenvio idempotente, novo envio do mesmo lead, refresh e repetição = nenhum aviso extra', async () => {
@@ -294,7 +314,7 @@ describe('Web Push — fila, ordem, aparelhos e privacidade (PostgreSQL descart�
     assert.ok(t.ok)
     if (t.ok) await dispatchNotifications({ ...deps(svc.fetch), env: off }, t.ids)
     assert.deepEqual(svc.sent.map(s => [s.endpoint, s.payload.k]), [[d.endpoint, 'test']])
-    assert.equal(svc.sent[0].payload.t, '📅 Novo agendamento')
+    assert.equal(svc.sent[0].payload.t, '📅 Reunião marcada')
     assert.equal(svc.sent[0].payload.b, 'Márcio marcou quarta-feira às 9h30')
     assert.equal(await resolveNotification(pool, svc.sent[0].payload.g), '/crm?view=notificacoes')
     assert.deepEqual(await enqueueTestNotification({ ...deps(svc.fetch), env: off }, {}), { ok: false, error: 'TEST_TOO_SOON' })

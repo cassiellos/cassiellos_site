@@ -1,5 +1,5 @@
 import type { Pool } from 'pg'
-import { financeNoticeStillValid } from '../finance/notifications'
+import { loadFinanceNotice } from '../finance/notifications'
 import { validateWhatsappTemplate, DEFAULT_WHATSAPP_TEMPLATE } from '../whatsapp-message'
 import { buildPushPayload, isPushDemoVariant, type PushDisplayDetails, type NotificationKind } from './messages'
 import { b64url, pushHostOf, sendWebPush, type FetchLike, type PushOutcome, type VapidKeys } from './web-push'
@@ -304,13 +304,12 @@ async function blockReason(pool: Queryable, c: Claimed): Promise<string | null> 
     if (a.status !== 'confirmed' && a.status !== 'pending') return 'MEETING_CANCELLED'
     if (a.ended) return 'MEETING_ENDED'
   }
-  if ((c.kind === 'finance_received' || c.kind === 'finance_paid' || c.kind === 'finance_due') && !(await financeNoticeStillValid(pool, c.notification_id))) return 'FINANCE_NOTICE_OUTDATED'
   if (c.kind === 'lead_created' && !(await pool.query('SELECT 1 FROM crm.leads WHERE id = $1', [c.lead_id])).rowCount) return 'LEAD_NOT_FOUND'
   return null
 }
 
 /**
- * O aviso mostra só primeiro nome e dia/horário. Busca o dado na hora, por ID,
+ * Busca nome e horário apenas na hora do envio, por ID,
  * sem gravá-lo nas tabelas de push nem nos logs. Falhas usam texto genérico
  * e NÃO impedem a entrega do aviso.
  */
@@ -353,7 +352,21 @@ async function processDelivery(deps: PushDeps, deliveryId: string, inline: { lef
       log('cancelled', { deliveryId: c.id, kind: c.kind, code: block })
       return 'cancelled'
     }
-    const details = await pushDisplayDetails(deps.pool, c)
+    let details: PushDisplayDetails | undefined
+    if (c.kind === 'finance_received' || c.kind === 'finance_paid' || c.kind === 'finance_due') {
+      const notice = await loadFinanceNotice(deps.pool, c.notification_id, false)
+      if (!notice?.current) {
+        await finishDelivery(deps.pool, c.id, 'cancelled', { error: 'FINANCE_NOTICE_OUTDATED' })
+        log('cancelled', { deliveryId: c.id, kind: c.kind, code: 'FINANCE_NOTICE_OUTDATED' })
+        return 'cancelled'
+      }
+      details = {
+        fullName: notice.client, expenseLabel: notice.description,
+        amount: notice.amount, dueDate: notice.kind === 'finance_due' ? notice.date : undefined,
+      }
+    } else {
+      details = await pushDisplayDetails(deps.pool, c)
+    }
     // Preview samples are marked is_test in the existing notification table.
     // Never create a real lead or appointment just to test the iPhone appearance.
     const candidate = c.kind === 'test' ? c.dedupe_key.split(':')[1] : undefined

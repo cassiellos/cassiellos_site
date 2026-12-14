@@ -1,12 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
-/**
- * Mensagens compactas para PWA (aprovadas em 02/11/2026).
- * A notificação mostra APENAS o primeiro nome e, na reunião, o dia/horário.
- * Não envia ao push telefone, e-mail, nome completo, respostas, orçamento,
- * link do Meet, dados financeiros ou modelo do WhatsApp. A tela bloqueada
- * pode exibir o primeiro nome; o painel administrativo avisa sobre isso.
- */
+/** Prévia curta para aparelhos autorizados. Contatos, links externos e notas ficam no CRM. */
 export type NotificationKind = 'lead_created' | 'meeting_confirmed' | 'meeting_whatsapp_ready' | 'finance_received' | 'finance_paid' | 'finance_due' | 'test'
 /** Only fixed, fictitious samples; no lead/appointment is created for a preview push. */
 export type PushDemoVariant = 'generic' | 'meeting' | 'whatsapp'
@@ -17,22 +11,22 @@ export function isPushDemoVariant(value: unknown): value is PushDemoVariant {
 export const NOTIFICATION_TEXT: Readonly<Record<NotificationKind, { title: string; body: string }>> = {
   lead_created: {
     title: '👤 Novo lead',
-    body: 'Novo formulário preenchido.',
+    body: 'Formulário recebido.',
   },
   meeting_confirmed: {
-    title: '📅 Novo agendamento',
-    body: 'Uma reunião foi marcada.',
+    title: '📅 Reunião marcada',
+    body: 'Confira o horário.',
   },
   meeting_whatsapp_ready: {
     title: '💬 Enviar WhatsApp',
-    body: 'Enviar confirmação da reunião.',
+    body: 'Confirme a reunião.',
   },
-  finance_received: { title: 'Pagamento recebido', body: 'Abra o Financeiro do CRM para ver a confirmação.' },
-  finance_paid: { title: 'Pagamento registrado', body: 'Abra o Financeiro do CRM para conferir a saída.' },
-  finance_due: { title: 'Cobrança perto do vencimento', body: 'Abra o CRM para copiar a mensagem de cobrança.' },
+  finance_received: { title: 'Pagamento recebido', body: 'Entrada confirmada.' },
+  finance_paid: { title: 'Pagamento registrado', body: 'Saída confirmada.' },
+  finance_due: { title: 'Cobrança a vencer', body: 'Mensagem pronta para copiar.' },
   test: {
-    title: '✅ Teste de notificações',
-    body: 'Notificações funcionando.',
+    title: '✅ Aviso de teste',
+    body: 'Tudo funcionando.',
   },
 }
 
@@ -40,6 +34,9 @@ export const NOTIFICATION_TEXT: Readonly<Record<NotificationKind, { title: strin
 export type PushDisplayDetails = {
   fullName?: string | null
   startsAt?: Date | string | null
+  expenseLabel?: string | null
+  amount?: string | null
+  dueDate?: string | null
 }
 
 const BRAZIL_TZ = 'America/Sao_Paulo'
@@ -66,6 +63,14 @@ export function safePushMeetingTime(value: unknown): string | null {
   return weekday.format(date) + ', às ' + Number(hour) + 'h' + (minute === '00' ? '' : minute)
 }
 
+/** Usa só o rótulo curto, sem notas, números de documento, telefone ou URL. */
+export function safePushExpenseLabel(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const label = (value.trim().split(/ +[—–-] +/u)[0] ?? '').trim()
+  if (label.length > 32 || /^(https?|www)$/iu.test(label)) return null
+  return /^[\p{L}\p{M}][\p{L}\p{M}'’-]*(?: [\p{L}\p{M}][\p{L}\p{M}'’-]*){0,3}$/u.test(label) ? label : null
+}
+
 /** The preview alerts deliberately reuse the actual formatting functions. */
 export function demoNotificationText(variant: PushDemoVariant): { title: string; body: string } {
   const details: PushDisplayDetails = { fullName: 'Márcio Exemplo', startsAt: '2026-11-04T12:30:00.000Z' }
@@ -77,6 +82,14 @@ export function demoNotificationText(variant: PushDemoVariant): { title: string;
 export function notificationText(kind: NotificationKind, details?: PushDisplayDetails): { title: string; body: string } {
   const fallback = NOTIFICATION_TEXT[kind]
   const name = safePushFirstName(details?.fullName)
+  if (kind === 'finance_paid' || kind === 'finance_received' || kind === 'finance_due') {
+    const subject = kind === 'finance_paid' ? safePushExpenseLabel(details?.expenseLabel) : name
+    const rawAmount = details?.amount?.replace(/[\u00a0\u202f]/g, ' ') ?? ''
+    const amount = /^R\$ (?:\d{1,3}(?:\.\d{3}){1,4}|\d{1,3}),\d{2}$/.test(rawAmount) ? rawAmount : null
+    const due = kind === 'finance_due' && /^\d{2}\/\d{2}\/\d{4}$/.test(details?.dueDate ?? '') ? details?.dueDate?.slice(0, 5) : null
+    const summary = [subject, amount, due ? 'vence ' + due : null].filter(Boolean).join(' · ')
+    return { title: fallback.title, body: summary || fallback.body }
+  }
   if (kind === 'lead_created') {
     return { title: fallback.title, body: name ? name + ' preencheu o formulário' : fallback.body }
   }
@@ -89,12 +102,12 @@ export function notificationText(kind: NotificationKind, details?: PushDisplayDe
     }
   }
   if (kind === 'meeting_whatsapp_ready') {
-    return { title: fallback.title, body: name ? 'Enviar confirmação para ' + name : fallback.body }
+    return { title: fallback.title, body: name ? 'Confirme com ' + name : fallback.body }
   }
   return fallback
 }
 
-/** Envelope mínimo cifrado em Web Push. Apenas t/b podem conter primeiro nome e horário. */
+/** Envelope mínimo cifrado em Web Push. Só t/b contêm o resumo visível. */
 export type PushPayload = {
   v: 1
   k: NotificationKind
