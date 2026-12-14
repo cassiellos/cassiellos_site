@@ -15,13 +15,14 @@ export default async function OverdueNoticesPage() {
   if (!verifyCrmSession((await cookies()).get(crmSessionCookieName())?.value)) {
     redirect('/crm/login?next=' + encodeURIComponent('/crm/notificacoes/atrasos'))
   }
-  const entries = await listOverdueReceivables(getCrmPool(), todayInBrazil(), true)
+  const today = todayInBrazil()
+  const entries = await listOverdueReceivables(getCrmPool(), today, true)
   return <main style={{ maxWidth: 720, padding: '32px 20px', margin: 'auto', overflowWrap: 'anywhere' }}>
     <Link href="/crm?view=notificacoes">← Notificações</Link>
     <h1>Cobranças em atraso</h1>
     {entries.length ? <p>{entries.length === 1 ? '1 cobrança vencida' : `${entries.length} cobranças vencidas`} · <strong>{formatCents(entries.reduce((total, row) => total + row.cents, 0))}</strong></p> : <p>Nenhuma cobrança em atraso agora.</p>}
     {entries.map(entry => {
-      const message = overdueCollectionDraft(entry)
+      const message = overdueCollectionDraft(entry, today)
       return <article key={entry.id} style={{ padding: '18px 0', borderTop: '1px solid #8790a466' }}>
         <h2 style={{ fontSize: 19 }}>{entry.client}</h2>
         <p>{entry.description} · <strong>{formatCents(entry.cents)}</strong> · Venceu em {entry.due.split('-').reverse().join('/')}</p>
