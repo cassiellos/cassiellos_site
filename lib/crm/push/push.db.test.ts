@@ -136,7 +136,7 @@ describe('Web Push — fila, ordem, aparelhos e privacidade (PostgreSQL descart�
     const svc = pushService()
     const entry = (await q<{ id: string }>(`INSERT INTO crm.finance_entries
       (direction, category, description, competence_month, due_date, amount_cents)
-      VALUES ('out', 'tools', 'Fornecedor — assinatura mensal', '2026-12-01', '2026-12-13', 11900) RETURNING id`))[0].id
+      VALUES ('out', 'software', 'Fornecedor — assinatura mensal', '2026-12-01', '2026-12-13', 11900) RETURNING id`))[0].id
     const settlement = (await q<{ id: string }>(`INSERT INTO crm.finance_settlements
       (entry_id, amount_cents, settled_on, idempotency_key, created_by, notes)
       VALUES ($1, 12070, '2026-12-13', gen_random_uuid(), 'test', 'Nota que não deve sair') RETURNING id`, [entry]))[0].id

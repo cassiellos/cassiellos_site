@@ -88,23 +88,24 @@ export async function enqueueFinanceDue(pool: Queryable, today: string, pushRead
 }
 
 type EventRow = {
-  kind: 'finance_received' | 'finance_paid' | 'finance_due'; client: string | null; description: string; category: string
+  kind: 'finance_received' | 'finance_paid' | 'finance_due'; client: string | null; description: string; supplier: string | null; category: string
   nominal_due: string; expected_due: string | null; whatsapp: string | null; cents: string
   status: string; remaining: string; settled_on: string | null; reversed: boolean
 }
 export async function loadFinanceNotice(pool: Queryable, id: string, includeContact = true) {
   const row = (await pool.query<EventRow>(
-    `SELECT n.kind, cl.name AS client, e.description, e.category, e.status, CASE WHEN $2::boolean THEN cl.whatsapp END AS whatsapp,
+    `SELECT n.kind, cl.name AS client, e.description, src.supplier, e.category, e.status, CASE WHEN $2::boolean THEN cl.whatsapp END AS whatsapp,
       e.due_date::text AS nominal_due, n.finance_due_date::text AS expected_due,
       s.amount_cents::text AS cents, s.settled_on::text, s.reversed_at IS NOT NULL AS reversed,
       ${balance}::text AS remaining
       FROM crm.push_notifications n JOIN crm.finance_entries e ON e.id = n.finance_entry_id
       LEFT JOIN crm.finance_clients cl ON cl.id = e.client_id
+      LEFT JOIN crm.finance_sources src ON src.id = e.source_id
       LEFT JOIN crm.finance_settlements s ON s.id = n.finance_settlement_id AND s.entry_id = e.id
       WHERE n.id = $1 AND ((e.direction = 'in' AND n.kind IN ('finance_received', 'finance_due'))
          OR (e.direction = 'out' AND n.kind = 'finance_paid'))`, [id, includeContact])).rows[0]
   if (!row) return null
-  const common = { client: row.client, description: row.description, category: categoryLabel(row.category) }
+  const common = { client: row.client, description: row.description, supplier: row.supplier, category: categoryLabel(row.category) }
   if (row.kind === 'finance_received' || row.kind === 'finance_paid') return {
     ...common, kind: row.kind, current: row.status === 'open' && !row.reversed && Boolean(row.settled_on),
     amount: formatCents(Number(row.cents)), date: row.settled_on ? displayDate(row.settled_on) : '',

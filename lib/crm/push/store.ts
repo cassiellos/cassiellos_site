@@ -361,7 +361,7 @@ async function processDelivery(deps: PushDeps, deliveryId: string, inline: { lef
         return 'cancelled'
       }
       details = {
-        fullName: notice.client, expenseLabel: notice.description,
+        fullName: notice.client, expenseLabel: notice.supplier?.trim() || notice.description,
         amount: notice.amount, dueDate: notice.kind === 'finance_due' ? notice.date : undefined,
       }
     } else {
