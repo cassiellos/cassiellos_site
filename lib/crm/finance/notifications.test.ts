@@ -13,22 +13,29 @@ test('finance reminders run at 5, 1 and 0 calendar days before the effective bus
   assert.equal(dueWithinWindow('2026-12-19', '2026-12-22'), null)
 })
 
-test('collection text matches the day, dates, Pix and hosting-only suspension', () => {
-  const details = { description: 'Hospedagem', due: '2026-12-21', cents: 9900, category: 'hosting' }
-  const early = collectionMessage({ ...details, today: '2026-12-16' })
-  assert.match(early, /Hospedagem.*99,00.*vence em 21\/12\/2026/)
-  assert.doesNotMatch(early, /Pix|suspensa/)
-  assert.match(collectionMessage({ ...details, today: '2026-12-20' }), /vence amanhã, dia 21\/12\/2026/)
-  assert.match(collectionMessage({ ...details, today: '2026-12-21' }), /vence hoje, dia 21\/12\/2026. Evite atrasos/)
-  const late = collectionMessage({ ...details, today: '2026-12-22' })
-  assert.match(late, /venceu em 21\/12\/2026/)
-  assert.match(late, /suspensa a partir de 26\/12\/2026/)
-  assert.match(late, /Pix .*67\.311\.701\/0001-12/)
-  assert.match(late, /Se já pagou/)
-  assert.match(collectionMessage({ ...details, today: '2026-12-26' }), /terminou em 26\/12\/2026/)
-  const other = collectionMessage({ ...details, description: 'Plano mensal', category: 'marketing_monthly', today: '2026-12-27' })
+test('approved WhatsApp copy includes exact client, accurate balance, due date and PIX at every stage', () => {
+  const details = { client: 'Terriê Serralheria', description: 'Hospedagem', due: '2026-12-21', cents: 6990, category: 'hosting' }
+  const stages = ['2026-12-16', '2026-12-20', '2026-12-21', '2026-12-22', '2026-12-26']
+  const drafts = stages.map(today => collectionMessage({ ...details, today }))
+  for (const draft of drafts) {
+    assert.match(draft, /automático/)
+    assert.ok(draft.includes('*Terriê Serralheria*'))
+    assert.ok(draft.includes('*21/12/2026*') || draft.includes(', 21/12/2026*'))
+    assert.match(draft, /R\$ 69,90/)
+    assert.ok(draft.includes('*Chave Pix (CNPJ):* 67.311.701/0001-12'))
+  }
+  assert.ok(drafts[0].includes('vence em *21/12/2026*'))
+  assert.ok(drafts[1].includes('vence *amanhã, 21/12/2026*'))
+  assert.ok(drafts[2].includes('vence *hoje, 21/12/2026*'))
+  assert.ok(drafts[3].includes('Regularize *antes de 26/12/2026*'))
+  assert.ok(drafts[4].includes('terminou em *26/12/2026*'))
+  const other = collectionMessage({ ...details, description: 'Plano mensal', category: 'marketing_monthly', cents: 12345, today: '2026-12-27' })
+  assert.match(other, /R\$ 123,45/)
   assert.match(other, /Pix/)
   assert.doesNotMatch(other, /suspens|site saia do ar/)
+  const partial = collectionMessage({ ...details, cents: 1990, today: '2026-12-22' })
+  assert.match(partial, /Valor em aberto: R\$ 19,90/)
+  assert.doesNotMatch(partial, /69,90/)
   assert.equal(notificationText('finance_due', { fullName: 'João Silva', amount: 'R$ 99,00', dueDate: '21/12/2026', dueOffset: 1 }).body,
     'João · R$ 99,00 · vence amanhã (21/12)')
   assert.equal(notificationText('finance_due', { fullName: 'João Silva', amount: 'R$ 99,00', dueDate: '21/12/2026', dueOffset: 0 }).body,

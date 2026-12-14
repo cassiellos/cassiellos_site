@@ -32,32 +32,48 @@ export function collectionMessage(input: {
   category?: string
   today?: string
 }): string {
-  const client = singleLine(input.client, 120)
+  const client = singleLine(input.client, 160)
+  const hosting = input.category === 'hosting'
   const service = singleLine(input.description, 180)
-  const amount = formatCents(input.cents)
+  const amount = formatCents(input.cents).replace(/[\u00a0\u202f]/g, ' ')
   const due = show(input.due)
-  const today = input.today ?? todayInBrazil()
-  const days = collectionDaysUntil(input.due, today)
-  const body: string[] = []
-  if (days === 1) {
-    body.push(`O pagamento de ${service}, no valor de ${amount}, vence amanhã, dia ${due}.`)
-  } else if (days === 0) {
-    body.push(`O pagamento de ${service}, no valor de ${amount}, vence hoje, dia ${due}. Evite atrasos e regularize até o fim do dia.`)
-  } else if (days < 0) {
-    body.push(`O pagamento de ${service}, no valor de ${amount}, venceu em ${due} e segue em aberto no nosso financeiro.`)
-    if (input.category === 'hosting') {
-      const suspension = show(shiftCollectionDate(input.due, HOSTING_GRACE_DAYS))
-      body.push(days > -HOSTING_GRACE_DAYS
-        ? `Regularize para evitar que o site saia do ar. Se o pagamento não for identificado, a hospedagem poderá ser suspensa a partir de ${suspension}, cinco dias corridos após o vencimento.`
-        : `O prazo de cinco dias após o vencimento terminou em ${suspension}. Regularize agora para evitar a suspensão da hospedagem e que o site saia do ar.`)
-    } else {
-      body.push('Pedimos a regularização do pagamento o quanto antes.')
-    }
-    body.push(`Pix (chave CNPJ da Cassiellos): ${LEGAL_CONTROLLER.cnpj}.`)
-    body.push('Se puder, envie o comprovante por aqui para atualizarmos o financeiro.')
-  } else {
-    body.push(`Lembrete: o pagamento de ${service}, no valor de ${amount}, vence em ${due}.`)
+  const days = collectionDaysUntil(input.due, input.today ?? todayInBrazil())
+  const greeting = client ? `Olá, equipe da *${client}*!` : 'Olá! Tudo bem?'
+  const charge = hosting ? 'A mensalidade da hospedagem do seu site' : `O pagamento de ${service}`
+  const billing = `*${days < 0 ? 'Valor em aberto' : 'Valor'}: ${amount}*\n*Chave Pix (CNPJ):* ${LEGAL_CONTROLLER.cnpj}`
+  const signature = 'Financeiro | Agência Cassiellos'
+  const output = (title: string, intro: string, call: string) =>
+    [title, `${greeting} ${intro}`, billing, call, signature].join('\n\n')
+
+  if (days >= 2) {
+    return output(hosting ? '📅 *Lembrete automático de hospedagem*' : '📅 *Lembrete automático de pagamento*',
+      `${charge} vence em *${due}*.`,
+      hosting ? 'Você já pode deixar o pagamento programado para manter o site no ar sem interrupções. Se já pagou, pode desconsiderar este aviso.'
+        : 'Você já pode programar o pagamento para ficar em dia. Se já pagou, pode desconsiderar este aviso.')
   }
-  body.push('Se já pagou, pode desconsiderar este aviso.')
-  return [client ? `Olá, ${client}! Tudo bem?` : 'Olá! Tudo bem?', ...body, 'Financeiro | Agência Cassiellos'].join('\n\n')
+  if (days === 1) {
+    return output(hosting ? '⏰ *Aviso automático: sua hospedagem vence amanhã*' : '⏰ *Aviso automático: seu pagamento vence amanhã*',
+      `${charge} vence *amanhã, ${due}*.`,
+      hosting ? 'Se puder, já faça o Pix e deixe a hospedagem em dia. Se já pagou, pode desconsiderar este aviso.'
+        : 'Se puder, já faça o Pix e deixe o pagamento em dia. Se já pagou, pode desconsiderar este aviso.')
+  }
+  if (days === 0) {
+    return output(hosting ? '📌 *Aviso automático: sua hospedagem vence hoje*' : '📌 *Aviso automático: seu pagamento vence hoje*',
+      `${charge} vence *hoje, ${due}*.`,
+      'Pague até o fim do dia para evitar atraso. Se já pagou, pode desconsiderar este aviso.')
+  }
+  if (!hosting) {
+    return output('⚠️ *Aviso automático: pagamento em atraso*',
+      `O pagamento de ${service}, com vencimento em *${due}*, ainda consta em aberto.`,
+      '*Regularize o pagamento* por Pix. Se já pagou, envie o comprovante por aqui para atualizarmos o financeiro.')
+  }
+  const suspension = show(shiftCollectionDate(input.due, HOSTING_GRACE_DAYS))
+  if (days > -HOSTING_GRACE_DAYS) {
+    return output('⚠️ *Aviso automático: hospedagem em atraso*',
+      `O pagamento da hospedagem com vencimento em *${due}* ainda consta em aberto.`,
+      `Regularize *antes de ${suspension}* para evitar que o site saia do ar. Se o pagamento não for identificado, a hospedagem poderá ser suspensa a partir dessa data.\n\nSe já pagou, envie o comprovante por aqui para atualizarmos o financeiro.`)
+  }
+  return output('🚨 *Aviso automático: prazo de regularização encerrado*',
+    `A hospedagem com vencimento em *${due}* segue em aberto. O prazo de cinco dias terminou em *${suspension}* e o site já pode sair do ar por suspensão da hospedagem.`,
+    '*Regularize agora* e envie o comprovante por aqui. Se já pagou, basta encaminhar o comprovante para conferência.')
 }
