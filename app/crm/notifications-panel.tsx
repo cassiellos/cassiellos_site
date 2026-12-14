@@ -6,7 +6,7 @@ import './notifications-panel.css'
 /**
  * NOTIFICAÇÕES (Etapa 5 — PWA + Web Push). Somente administradores, no CRM autorizado.
  * A permissão do navegador só é pedida depois de um toque explícito em "Ativar notificações neste aparelho".
- * Os avisos podem mostrar primeiro nome e dia/horário na tela bloqueada. Telefone, e-mail e link do Meet
+ * Os avisos podem mostrar primeiro nome, horário ou resumo financeiro na tela bloqueada. Contatos e links
  * permanecem protegidos no CRM autenticado; WhatsApp só é enviado manualmente.
  */
 
@@ -24,7 +24,7 @@ type BeforeInstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Pr
 
 const fmt = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 const when = (iso: string | null) => iso ? fmt.format(new Date(iso)) : '—'
-const KIND: Record<string, string> = { lead_created: 'Novo lead', meeting_confirmed: 'Novo agendamento', meeting_whatsapp_ready: 'Enviar WhatsApp', finance_received: 'Pagamento recebido', finance_paid: 'Pagamento registrado', finance_due: 'Cobrança perto do vencimento', test: 'Teste' }
+const KIND: Record<string, string> = { lead_created: 'Novo lead', meeting_confirmed: 'Reunião marcada', meeting_whatsapp_ready: 'Enviar WhatsApp', finance_received: 'Pagamento recebido', finance_paid: 'Pagamento registrado', finance_due: 'Cobrança a vencer', test: 'Teste' }
 const DEVICE_STATUS: Record<string, string> = { active: 'Ativo', revoked: 'Revogado', expired: 'Expirado', rejected: 'Precisa autorizar de novo' }
 const ISSUES: Record<string, string> = {
   ENV_NOT_SUPPORTED: 'ambiente não autorizado para o CRM', SWITCH_OFF: 'avisos automáticos desligados (PWA_PUSH_ENABLED)',
@@ -206,7 +206,7 @@ export default function NotificationsPanel() {
   return <>
     <section className="crm-card crm-panel crm-push" aria-labelledby="push-title">
       <div className="crm-panel-title" id="push-title">Notificações</div>
-      <div className="crm-panel-subtitle">Avisos objetivos para celular · nome e horário podem aparecer na tela bloqueada; sem e-mail, telefone ou link do Meet.</div>
+      <div className="crm-panel-subtitle">A tela bloqueada pode mostrar primeiro nome, horário, valor ou fornecedor. Contatos e links ficam no CRM.</div>
       <p className="crm-push-sub">A chave geral de avisos automáticos é controlada pela produção do CRM. “Autorizado neste aparelho” significa somente que ele está inscrito, não que os avisos automáticos estejam ligados.</p>
       <div className="crm-push-grid">
         <div><span>Avisos automáticos</span><strong data-on={env.ready}>{env.ready ? 'LIGADOS' : 'DESLIGADOS'}</strong></div>

@@ -111,11 +111,11 @@ describe('Web Push — configuração e privacidade do aviso', () => {
     assert.equal(p.u, '/crm/notificacoes/abrir/' + UUID_A); assert.equal(p.g, UUID_A)
     assert.deepEqual([p.t, p.b], [NOTIFICATION_TEXT.meeting_whatsapp_ready.title, NOTIFICATION_TEXT.meeting_whatsapp_ready.body])
     assert.equal(NOTIFICATION_TEXT.lead_created.title, '👤 Novo lead')
-    assert.equal(NOTIFICATION_TEXT.lead_created.body, 'Novo formulário preenchido.')
-    assert.equal(NOTIFICATION_TEXT.meeting_confirmed.title, '📅 Novo agendamento')
-    assert.equal(NOTIFICATION_TEXT.meeting_confirmed.body, 'Uma reunião foi marcada.')
+    assert.equal(NOTIFICATION_TEXT.lead_created.body, 'Formulário recebido.')
+    assert.equal(NOTIFICATION_TEXT.meeting_confirmed.title, '📅 Reunião marcada')
+    assert.equal(NOTIFICATION_TEXT.meeting_confirmed.body, 'Confira o horário.')
     assert.equal(NOTIFICATION_TEXT.meeting_whatsapp_ready.title, '💬 Enviar WhatsApp')
-    assert.equal(NOTIFICATION_TEXT.meeting_whatsapp_ready.body, 'Enviar confirmação da reunião.')
+    assert.equal(NOTIFICATION_TEXT.meeting_whatsapp_ready.body, 'Confirme a reunião.')
     for (const kind of ['lead_created', 'meeting_confirmed', 'meeting_whatsapp_ready'] as const) {
       const display = notificationText(kind, { fullName: 'Márcio Fernandes', startsAt: '2026-11-04T12:30:00.000Z' })
       assert.ok(!/cassiellos|crm|toque para|abra o/i.test(display.title + ' ' + display.body),
@@ -125,10 +125,10 @@ describe('Web Push — configuração e privacidade do aviso', () => {
     const details = { fullName: 'Márcio Fernandes', startsAt: '2026-11-04T12:30:00.000Z' }
     const meeting = buildPushPayload({ kind: 'meeting_confirmed', notificationId: UUID_A, deliveryId: UUID_B, secret: 'k', details })
     assert.equal(meeting.b, 'Márcio marcou quarta-feira às 9h30')
-    assert.equal(meeting.t, '📅 Novo agendamento')
-    assert.equal(notificationText('meeting_whatsapp_ready', details).body, 'Enviar confirmação para Márcio')
+    assert.equal(meeting.t, '📅 Reunião marcada')
+    assert.equal(notificationText('meeting_whatsapp_ready', details).body, 'Confirme com Márcio')
     assert.equal(notificationText('lead_created', { fullName: 'Juliana Silva' }).body, 'Juliana preencheu o formulário')
-    assert.equal(notificationText('lead_created', { fullName: '<script>attack' }).body, 'Novo formulário preenchido.')
+    assert.equal(notificationText('lead_created', { fullName: '<script>attack' }).body, 'Formulário recebido.')
     assert.equal(safePushFirstName('email@example.com'), null)
     assert.equal(safePushFirstName('11999999999'), null)
     assert.equal(safePushFirstName('Márcio Fernandes'), 'Márcio')
@@ -139,8 +139,8 @@ describe('Web Push — configuração e privacidade do aviso', () => {
     }
     assert.ok(!serialized.toLowerCase().includes('toque para'))
     for (const [variant, expectedTitle, expectedBody] of [
-      ['meeting', '📅 Novo agendamento', 'Márcio marcou quarta-feira às 9h30'],
-      ['whatsapp', '💬 Enviar WhatsApp', 'Enviar confirmação para Márcio'],
+      ['meeting', '📅 Reunião marcada', 'Márcio marcou quarta-feira às 9h30'],
+      ['whatsapp', '💬 Enviar WhatsApp', 'Confirme com Márcio'],
     ] as const) {
       const demo = buildPushPayload({ kind: 'test', notificationId: UUID_A, deliveryId: UUID_B,
         secret: 'k', demoVariant: variant })
@@ -153,6 +153,17 @@ describe('Web Push — configuração e privacidade do aviso', () => {
     assert.equal(isPushDemoVariant('lead'), false)
     const generic = buildPushPayload({ kind: 'test', notificationId: UUID_A, deliveryId: UUID_B, secret: 'k' })
     assert.equal(generic.t, NOTIFICATION_TEXT.test.title)
+  })
+  it('resumos financeiros usam valor exato, fornecedor curto e vencimento quando úteis', () => {
+    assert.deepEqual(notificationText('finance_paid', { expenseLabel: 'Vercel — assinatura', amount: 'R$\u00a0120,70' }),
+      { title: 'Pagamento registrado', body: 'Vercel · R$ 120,70' })
+    assert.deepEqual(notificationText('finance_received', { fullName: 'Maria Silva', amount: 'R$ 1.920,50' }),
+      { title: 'Pagamento recebido', body: 'Maria · R$ 1.920,50' })
+    assert.deepEqual(notificationText('finance_due', { fullName: 'João Silva', amount: 'R$ 99,00', dueDate: '21/12/2026' }),
+      { title: 'Cobrança a vencer', body: 'João · R$ 99,00 · vence 21/12' })
+    for (const label of ['fulano@example.com', '11923456789', 'https://site.test', 'Fornecedor com 12345']) {
+      assert.equal(notificationText('finance_paid', { expenseLabel: label, amount: 'R$ 1,01' }).body, 'R$ 1,01')
+    }
   })
   it('recibo: só com o token HMAC da própria entrega', () => {
     const t = receiptToken('s3cr3t', UUID_B)
@@ -262,11 +273,13 @@ describe('Service worker do PWA', () => {
     assert.deepEqual(Object.keys(handlers).sort(), ['activate', 'install', 'notificationclick', 'push'])
     assert.ok(!/caches\.|indexedDB|localStorage/.test(SERVICE_WORKER_SOURCE))
   })
-  it('push → aviso genérico com tag; recibo "exibida"; toque → recibo e abertura da tela certa', async () => {
+  it('push → aviso com tag; recibo "exibida"; toque → recibo e abertura da tela certa', async () => {
     const sw = load()
-    const payload = buildPushPayload({ kind: 'meeting_confirmed', notificationId: UUID_A, deliveryId: UUID_B, secret: 'k' })
+    const payload = buildPushPayload({ kind: 'finance_paid', notificationId: UUID_A, deliveryId: UUID_B, secret: 'k',
+      details: { expenseLabel: 'Vercel — assinatura', amount: 'R$ 120,70' } })
     await fire(sw.handlers.push, { data: { json: () => payload } })
-    assert.equal(sw.shown[0].title, NOTIFICATION_TEXT.meeting_confirmed.title)
+    assert.equal(sw.shown[0].title, NOTIFICATION_TEXT.finance_paid.title)
+    assert.equal(sw.shown[0].options.body, 'Vercel · R$ 120,70')
     assert.equal(sw.shown[0].options.tag, UUID_A)
     assert.equal(sw.shown[0].options.renotify, false)
     assert.deepEqual(sw.receipts[0], { d: UUID_B, r: payload.r, e: 'displayed' })

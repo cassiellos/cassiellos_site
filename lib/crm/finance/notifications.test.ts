@@ -28,7 +28,7 @@ test('phone is optional, normalized for WhatsApp, and rejected if invalid', () =
   assert.equal(blank.ok && blank.value.whatsapp, null)
 })
 
-test('lock screen text is generic even if display details are provided', () => {
+test('lock screen does not include full contact name or URL', () => {
   for (const kind of ['finance_received', 'finance_paid', 'finance_due'] as const) {
     const text = notificationText(kind, { fullName: 'Empresa Restrita' })
     assert.doesNotMatch(JSON.stringify(text), /Restrita|R\$|https?:/)
