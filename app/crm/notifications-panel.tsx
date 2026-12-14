@@ -24,7 +24,7 @@ type BeforeInstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Pr
 
 const fmt = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 const when = (iso: string | null) => iso ? fmt.format(new Date(iso)) : '—'
-const KIND: Record<string, string> = { lead_created: 'Novo lead', meeting_confirmed: 'Reunião marcada', meeting_whatsapp_ready: 'Enviar WhatsApp', finance_received: 'Pagamento recebido', finance_paid: 'Pagamento registrado', finance_due: 'Cobrança a vencer', test: 'Teste' }
+const KIND: Record<string, string> = { lead_created: 'Novo lead', meeting_confirmed: 'Reunião marcada', meeting_whatsapp_ready: 'Enviar WhatsApp', finance_received: 'Pagamento recebido', finance_paid: 'Pagamento registrado', finance_due: 'Cobrança a vencer', finance_overdue: 'Cobranças em atraso', test: 'Teste' }
 const DEVICE_STATUS: Record<string, string> = { active: 'Ativo', revoked: 'Revogado', expired: 'Expirado', rejected: 'Precisa autorizar de novo' }
 const ISSUES: Record<string, string> = {
   ENV_NOT_SUPPORTED: 'ambiente não autorizado para o CRM', SWITCH_OFF: 'avisos automáticos desligados (PWA_PUSH_ENABLED)',
@@ -285,7 +285,7 @@ export default function NotificationsPanel() {
       {status.history.length === 0 ? <div className="crm-empty">Nenhuma notificação registrada.</div> : <div className="crm-table-wrap"><table>
         <thead><tr><th>Aviso</th><th>Criado</th><th>Aparelhos</th><th>Situação</th></tr></thead>
         <tbody>{status.history.map(h => <tr key={h.id}>
-          <td>{h.kind === 'finance_received' || h.kind === 'finance_paid' || h.kind === 'finance_due' ? <a href={'/crm/notificacoes/abrir/' + encodeURIComponent(h.id)}>{KIND[h.kind]}</a> : (KIND[h.kind] || h.kind)} {h.isTest && h.kind !== 'test' && <span className="crm-test-tag">TESTE</span>}</td>
+          <td>{h.kind === 'finance_received' || h.kind === 'finance_paid' || h.kind === 'finance_due' || h.kind === 'finance_overdue' ? <a href={'/crm/notificacoes/abrir/' + encodeURIComponent(h.id)}>{KIND[h.kind]}</a> : (KIND[h.kind] || h.kind)} {h.isTest && h.kind !== 'test' && <span className="crm-test-tag">TESTE</span>}</td>
           <td>{when(h.createdAt)}{h.openedAt && <small className="crm-push-sub">aberto {when(h.openedAt)}</small>}</td>
           <td>{h.deliveries.accepted}/{h.deliveries.total} aceitas · {h.deliveries.displayed} exibidas · {h.deliveries.clicked} abertas</td>
           <td>{h.deliveries.total === 0 ? 'Sem aparelhos' : h.deliveries.pending ? 'Na fila' : h.deliveries.failed ? 'Falha' : h.deliveries.cancelled === h.deliveries.total ? 'Cancelado' : 'Concluído'}

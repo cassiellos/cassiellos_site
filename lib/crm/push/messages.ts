@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
 /** Prévia curta para aparelhos autorizados. Contatos, links externos e notas ficam no CRM. */
-export type NotificationKind = 'lead_created' | 'meeting_confirmed' | 'meeting_whatsapp_ready' | 'finance_received' | 'finance_paid' | 'finance_due' | 'test'
+export type NotificationKind = 'lead_created' | 'meeting_confirmed' | 'meeting_whatsapp_ready' | 'finance_received' | 'finance_paid' | 'finance_due' | 'finance_overdue' | 'test'
 /** Only fixed, fictitious samples; no lead/appointment is created for a preview push. */
 export type PushDemoVariant = 'generic' | 'meeting' | 'whatsapp'
 export function isPushDemoVariant(value: unknown): value is PushDemoVariant {
@@ -24,6 +24,7 @@ export const NOTIFICATION_TEXT: Readonly<Record<NotificationKind, { title: strin
   finance_received: { title: 'Pagamento recebido', body: 'Entrada confirmada.' },
   finance_paid: { title: 'Pagamento registrado', body: 'Saída confirmada.' },
   finance_due: { title: 'Cobrança a vencer', body: 'Mensagem pronta para copiar.' },
+  finance_overdue: { title: 'Cobranças em atraso', body: 'Confira as pendências no Financeiro.' },
   test: {
     title: '✅ Aviso de teste',
     body: 'Tudo funcionando.',
@@ -37,6 +38,7 @@ export type PushDisplayDetails = {
   expenseLabel?: string | null
   amount?: string | null
   dueDate?: string | null
+  overdueCount?: number
 }
 
 const BRAZIL_TZ = 'America/Sao_Paulo'
@@ -89,6 +91,13 @@ export function notificationText(kind: NotificationKind, details?: PushDisplayDe
     const due = kind === 'finance_due' && /^\d{2}\/\d{2}\/\d{4}$/.test(details?.dueDate ?? '') ? details?.dueDate?.slice(0, 5) : null
     const summary = [subject, amount, due ? 'vence ' + due : null].filter(Boolean).join(' · ')
     return { title: fallback.title, body: summary || fallback.body }
+  }
+  if (kind === 'finance_overdue' && details?.overdueCount && Number.isSafeInteger(details.overdueCount) && details.overdueCount > 0) {
+    const count = details.overdueCount
+    const amount = details?.amount?.replace(/[\u00a0\u202f]/g, ' ') ?? ''
+    const body = (count === 1 ? '1 cobrança vencida' : `${count} cobranças vencidas`)
+      + (/^R\$ [\d.]+,\d{2}$/.test(amount) ? ' · ' + amount : '')
+    return { title: fallback.title, body }
   }
   if (kind === 'lead_created') {
     return { title: fallback.title, body: name ? name + ' preencheu o formulário' : fallback.body }
