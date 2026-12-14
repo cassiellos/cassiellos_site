@@ -1,13 +1,11 @@
 import type { Queryable } from '../push/store'
-import { cleanText, whatsappSendLink } from '../whatsapp-message'
+import { whatsappSendLink } from '../whatsapp-message'
 import { categoryLabel, effectiveBusinessDueDate, formatCents, todayInBrazil } from './model'
 
-const LOOKAHEAD_DAYS = 3
-const shift = (value: string, days: number) => {
-  const date = new Date(value + 'T12:00:00Z')
-  date.setUTCDate(date.getUTCDate() + days)
-  return date.toISOString().slice(0, 10)
-}
+import { collectionDueOffset, collectionMessage, shiftCollectionDate } from './collection-copy'
+export { collectionMessage } from './collection-copy'
+
+const LOOKAHEAD_DAYS = 5
 const displayDate = (date: string) => date.split('-').reverse().join('/')
 const balance = `GREATEST(0, e.amount_cents - COALESCE((
   SELECT SUM(s.amount_cents) FROM crm.finance_settlements s
@@ -16,20 +14,7 @@ const balance = `GREATEST(0, e.amount_cents - COALESCE((
 
 export function dueWithinWindow(rawDue: string, today: string): string | null {
   const due = effectiveBusinessDueDate(rawDue)
-  return due >= today && due <= shift(today, LOOKAHEAD_DAYS) ? due : null
-}
-
-export function collectionMessage(input: { client?: string | null; description: string; due: string; cents: number }) {
-  const name = cleanText(input.client, 120).replace(/\n+/g, ' ')
-  const label = cleanText(input.description, 180).replace(/\n+/g, ' ')
-  return [
-    name ? `Olá, ${name}! Tudo bem?` : 'Olá! Tudo bem?',
-    '',
-    `Passando para lembrar do pagamento de ${label}, no valor de ${formatCents(input.cents)}, com vencimento em ${displayDate(input.due)}.`,
-    'Se precisar da cobrança novamente, responda por aqui. Se já pagou, pode desconsiderar este aviso.',
-    '',
-    'Equipe Cassiellos',
-  ].join('\n')
+  return collectionDueOffset(due, today) === null ? null : due
 }
 
 export function isFinanceReminderHour(now: Date): boolean {
@@ -58,23 +43,23 @@ export async function enqueueFinanceSettlementNotice(pool: Queryable, settlement
   return r.rows.map(x => x.id)
 }
 
-/** One reminder for each open incoming entry and effective due date, even if cron retries. */
+/** One reminder for each open incoming entry, effective due date and phase, even if cron retries. */
 export async function enqueueFinanceDue(pool: Queryable, today: string, pushReady: boolean): Promise<string[]> {
   const r = await pool.query<{ id: string; due: string }>(
     `SELECT e.id, e.due_date::text AS due FROM crm.finance_entries e
       WHERE e.direction = 'in' AND e.status = 'open' AND e.client_id IS NOT NULL
         AND e.due_date BETWEEN $1::date AND $2::date AND ${balance} > 0`,
-    [shift(today, -14), shift(today, LOOKAHEAD_DAYS)])
+    [shiftCollectionDate(today, -14), shiftCollectionDate(today, LOOKAHEAD_DAYS)])
   const candidates = r.rows.flatMap(row => {
     const due = dueWithinWindow(row.due, today)
-    return due ? [{ id: row.id, raw_due: row.due, due }] : []
+    return due ? [{ id: row.id, raw_due: row.due, due, day_offset: collectionDueOffset(due, today) }] : []
   })
   if (!candidates.length) return []
   const added = await pool.query<{ id: string }>(
     `WITH added AS (
       INSERT INTO crm.push_notifications (kind, dedupe_key, is_test, finance_entry_id, finance_due_date)
-      SELECT 'finance_due', 'finance_due:' || e.id::text || ':' || t.due::text, false, e.id, t.due
-      FROM jsonb_to_recordset($1::jsonb) AS t(id uuid, raw_due date, due date)
+      SELECT 'finance_due', 'finance_due:' || e.id::text || ':' || t.due::text || ':d' || t.day_offset::text, false, e.id, t.due
+      FROM jsonb_to_recordset($1::jsonb) AS t(id uuid, raw_due date, due date, day_offset int)
       JOIN crm.finance_entries e ON e.id = t.id AND e.due_date = t.raw_due
       WHERE e.direction = 'in' AND e.status = 'open' AND ${balance} > 0
       ON CONFLICT (dedupe_key) DO NOTHING RETURNING id
@@ -113,9 +98,13 @@ export async function loadFinanceNotice(pool: Queryable, id: string, includeCont
   const due = effectiveBusinessDueDate(row.nominal_due)
   const cents = Number(row.remaining)
   const current = row.status === 'open' && cents > 0 && due === row.expected_due
-  const message = current && includeContact ? collectionMessage({ client: row.client, description: row.description, due, cents }) : null
+  const today = todayInBrazil()
+  const dueOffset = collectionDueOffset(due, today)
+  const message = current && includeContact ? collectionMessage({
+    client: row.client, description: row.description, due, cents, category: row.category, today,
+  }) : null
   const link = message ? whatsappSendLink(row.whatsapp, message) : null
-  return { ...common, kind: row.kind, current, amount: formatCents(cents), date: displayDate(due),
+  return { ...common, kind: row.kind, current, amount: formatCents(cents), date: displayDate(due), dueOffset,
     message, whatsappUrl: link?.ok ? link.url : null } as const
 }
 

@@ -357,14 +357,18 @@ async function processDelivery(deps: PushDeps, deliveryId: string, inline: { lef
     let details: PushDisplayDetails | undefined
     if (c.kind === 'finance_received' || c.kind === 'finance_paid' || c.kind === 'finance_due') {
       const notice = await loadFinanceNotice(deps.pool, c.notification_id, false)
-      if (!notice?.current) {
+      const plannedOffset = c.kind === 'finance_due' ? /:d(5|1|0)$/.exec(c.dedupe_key)?.[1] : undefined
+      const stalePhase = notice?.kind === 'finance_due' && plannedOffset !== undefined && notice.dueOffset !== Number(plannedOffset)
+      if (!notice?.current || stalePhase) {
         await finishDelivery(deps.pool, c.id, 'cancelled', { error: 'FINANCE_NOTICE_OUTDATED' })
         log('cancelled', { deliveryId: c.id, kind: c.kind, code: 'FINANCE_NOTICE_OUTDATED' })
         return 'cancelled'
       }
       details = {
         fullName: notice.client, expenseLabel: notice.supplier?.trim() || notice.description,
-        amount: notice.amount, dueDate: notice.kind === 'finance_due' ? notice.date : undefined,
+        amount: notice.amount,
+        dueDate: notice.kind === 'finance_due' ? notice.date : undefined,
+        dueOffset: notice.kind === 'finance_due' ? notice.dueOffset : undefined,
       }
     } else if (c.kind === 'finance_overdue') {
       const now = new Date()

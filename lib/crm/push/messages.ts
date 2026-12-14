@@ -38,6 +38,7 @@ export type PushDisplayDetails = {
   expenseLabel?: string | null
   amount?: string | null
   dueDate?: string | null
+  dueOffset?: 5 | 1 | 0 | null
   overdueCount?: number
 }
 
@@ -89,7 +90,9 @@ export function notificationText(kind: NotificationKind, details?: PushDisplayDe
     const rawAmount = details?.amount?.replace(/[\u00a0\u202f]/g, ' ') ?? ''
     const amount = /^R\$ (?:\d{1,3}(?:\.\d{3}){1,4}|\d{1,3}),\d{2}$/.test(rawAmount) ? rawAmount : null
     const due = kind === 'finance_due' && /^\d{2}\/\d{2}\/\d{4}$/.test(details?.dueDate ?? '') ? details?.dueDate?.slice(0, 5) : null
-    const summary = [subject, amount, due ? 'vence ' + due : null].filter(Boolean).join(' · ')
+    const timing = kind === 'finance_due' && details?.dueOffset === 0 ? 'vence hoje'
+      : kind === 'finance_due' && details?.dueOffset === 1 ? 'vence amanhã' : null
+    const summary = [subject, amount, timing ? timing + (due ? ' (' + due + ')' : '') : due ? 'vence ' + due : null].filter(Boolean).join(' · ')
     return { title: fallback.title, body: summary || fallback.body }
   }
   if (kind === 'finance_overdue' && details?.overdueCount && Number.isSafeInteger(details.overdueCount) && details.overdueCount > 0) {

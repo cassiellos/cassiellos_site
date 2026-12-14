@@ -25,8 +25,8 @@ test('considers the effective business due date and copies the outstanding amoun
   const actual = await listOverdueReceivables(pool, '2026-12-14')
   assert.deepEqual(lookup, ['2026-12-14', false])
   assert.deepEqual(actual.map(row => row.due), ['2026-12-11']) // sábado vence só na segunda
-  assert.match(overdueCollectionDraft(actual[0]), /R\$\s50,70.*11\/12\/2026/)
-  const draft = overdueCollectionDraft(actual[0])
+  assert.match(overdueCollectionDraft(actual[0], '2026-12-14'), /R\$\s50,70.*11\/12\/2026/)
+  const draft = overdueCollectionDraft(actual[0], '2026-12-14')
   assert.equal(overdueCollectionLink(null, draft), null)
   assert.match(overdueCollectionLink('5531988001100', draft) ?? '', /^https:\/\/wa\.me\/5531988001100\?text=/)
 })
