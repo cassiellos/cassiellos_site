@@ -55,6 +55,20 @@ export function safePushFirstName(value: unknown): string | null {
   return /^[\p{L}][\p{L}\p{M}'’-]{0,27}$/u.test(first) ? first : null
 }
 
+/** Preserve o nome do cliente em recebimentos sem expor contatos ou documentos no push. */
+function safePushReceiptName(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const label = value.trim().replace(/[\p{Zs}\t]+/gu, ' ')
+  if (!/^[\p{L}\p{N}][\p{L}\p{M}\p{N} .&'’()–—-]*$/u.test(label)
+    || !/\p{L}/u.test(label) || /\d{4}|(?:https?|www)(?:\.|$)|\.[a-z]{2,}\b/iu.test(label)
+    || (label.match(/\d/g)?.length ?? 0) > 5) return null
+  const max = 40
+  if (label.length <= max) return label
+  const clipped = label.slice(0, max - 1)
+  const lastSpace = clipped.lastIndexOf(' ')
+  return (lastSpace >= 20 ? clipped.slice(0, lastSpace) : clipped).trimEnd() + '…'
+}
+
 export function safePushMeetingTime(value: unknown): string | null {
   if (!(value instanceof Date) && typeof value !== 'string') return null
   const date = new Date(value)
@@ -86,7 +100,8 @@ export function notificationText(kind: NotificationKind, details?: PushDisplayDe
   const fallback = NOTIFICATION_TEXT[kind]
   const name = safePushFirstName(details?.fullName)
   if (kind === 'finance_paid' || kind === 'finance_received' || kind === 'finance_due') {
-    const subject = kind === 'finance_paid' ? safePushExpenseLabel(details?.expenseLabel) : name
+    const subject = kind === 'finance_paid' ? safePushExpenseLabel(details?.expenseLabel)
+      : kind === 'finance_received' ? safePushReceiptName(details?.fullName) : name
     const rawAmount = details?.amount?.replace(/[\u00a0\u202f]/g, ' ') ?? ''
     const amount = /^R\$ (?:\d{1,3}(?:\.\d{3}){1,4}|\d{1,3}),\d{2}$/.test(rawAmount) ? rawAmount : null
     const due = kind === 'finance_due' && /^\d{2}\/\d{2}\/\d{4}$/.test(details?.dueDate ?? '') ? details?.dueDate?.slice(0, 5) : null
