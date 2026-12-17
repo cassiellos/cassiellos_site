@@ -1158,24 +1158,45 @@ const PAYMENT_METHODS = ['Pix', 'Cartão de crédito', 'Cartão de débito', 'Di
 function SettleDialog({ dialog, today, onClose, post, busy }: { dialog: { entry: Entry; key: string }; today: string; onClose: () => void; post: PostFn; busy: boolean }) {
   const e = dialog.entry
   const isExpense = e.direction === 'out'
-  const [f, setF] = useState({ amount: isExpense ? '' : centsToInput(e.remainingCents), settledOn: today, method: '', notes: '' })
+  const [f, setF] = useState({ amount: '', settledOn: today, method: '', notes: '' })
   const [finalExpense, setFinalExpense] = useState(isExpense)
+  const [receiptMode, setReceiptMode] = useState<'partial' | 'full'>('full')
   const [otherMethod, setOtherMethod] = useState('')
-  const cents = parseMoneyToCents(f.amount)
-  const partial = !finalExpense && cents && cents < e.remainingCents
+  const partialReceipt = !isExpense && receiptMode === 'partial'
+  const amount = !isExpense && !partialReceipt ? centsToInput(e.remainingCents) : f.amount
+  const cents = parseMoneyToCents(amount)
+  const validAmount = cents !== null && cents > 0
+    && (finalExpense || (partialReceipt ? cents < e.remainingCents : cents <= e.remainingCents))
+  const remainingAfter = validAmount && cents !== null ? e.remainingCents - cents : null
+  const canSubmit = !busy && validAmount && (f.method !== 'other' || Boolean(otherMethod.trim()))
   const submit = async (ev: FormEvent) => {
     ev.preventDefault()
-    if (!cents || (!finalExpense && cents > e.remainingCents) || (f.method === 'other' && !otherMethod.trim())) return
+    if (!canSubmit) return
     // A chave permanece estável após falha de rede: o mesmo pagamento não é registrado duas vezes.
-    if (await post({ action: 'settle', entryId: e.id, idempotencyKey: dialog.key, ...f,
+    const message = isExpense ? 'Pagamento registrado.'
+      : partialReceipt ? 'Recebimento parcial registrado. A cobrança continua em aberto.' : 'Recebimento registrado. Cobrança quitada.'
+    if (await post({ action: 'settle', entryId: e.id, idempotencyKey: dialog.key, ...f, amount,
       method: f.method === 'other' ? otherMethod.trim() : f.method, finalExpensePayment: isExpense && finalExpense,
-    }, isExpense ? 'Pagamento registrado.' : 'Recebimento registrado.')) onClose()
+    }, message)) onClose()
   }
   return <Modal title={isExpense ? 'Registrar pagamento' : 'Registrar recebimento'} onClose={onClose}>
     <p className="crm-fin-modal-sub">{e.description} · competência {monthLabel(e.competenceMonth)} · {isExpense ? 'saldo de referência ' : 'saldo '}{formatCents(e.remainingCents)}</p>
     <form className="crm-fin-form" onSubmit={submit}>
-      <Field label={isExpense ? 'Valor efetivamente pago (R$)' : 'Valor efetivo (R$)'} hint={partial ? 'Parcial: restará ' + formatCents(e.remainingCents - cents) : undefined}>
-        <MoneyInput name="amount" value={f.amount} onChange={amount => setF({ ...f, amount })}/></Field>
+      {!isExpense && <Field label="Tipo de recebimento" wide>
+        <select value={receiptMode} disabled={busy} onChange={ev => setReceiptMode(ev.target.value === 'partial' ? 'partial' : 'full')}>
+          <option value="full">Quitar saldo em aberto</option>
+          <option value="partial">Registrar recebimento parcial</option>
+        </select>
+      </Field>}
+      {(isExpense || partialReceipt) && <Field label={isExpense ? 'Valor efetivamente pago (R$)' : 'Valor recebido agora (R$)'}
+        hint={isExpense ? (!finalExpense && remainingAfter !== null && remainingAfter > 0 ? 'Parcial: restará ' + formatCents(remainingAfter) : undefined)
+          : cents !== null && cents >= e.remainingCents ? 'Para receber todo o saldo, escolha Quitar saldo em aberto.' : 'Informe apenas o valor que entrou.'}>
+        <MoneyInput name="amount" value={f.amount} onChange={amount => setF({ ...f, amount })}/></Field>}
+      {!isExpense && <div className="crm-fin-totals" data-wide aria-live="polite">
+        <div><span>Já recebido</span><strong>{formatCents(e.settledCents)}</strong></div>
+        <div><span>{partialReceipt ? 'Saldo após este recebimento' : 'Valor a receber agora'}</span>
+          <strong>{partialReceipt ? (remainingAfter === null ? '—' : formatCents(remainingAfter)) : formatCents(e.remainingCents)}</strong></div>
+      </div>}
       <Field label={isExpense ? 'Data em que saiu' : 'Data em que entrou'}><input type="date" required max={today} value={f.settledOn} onChange={ev => setF({ ...f, settledOn: ev.target.value })}/></Field>
       {isExpense && <label className="crm-fin-check" data-wide><input type="checkbox" checked={finalExpense} onChange={ev => setFinalExpense(ev.target.checked)}/>Quitar pelo valor informado. Desmarque para registrar só uma parte.</label>}
       <Field label="Forma de pagamento (opcional)"><select value={f.method} onChange={ev => setF({ ...f, method: ev.target.value })}>
@@ -1186,7 +1207,7 @@ function SettleDialog({ dialog, today, onClose, post, busy }: { dialog: { entry:
       {f.method === 'other' && <Field label="Qual forma?"><input required maxLength={60} value={otherMethod} onChange={ev => setOtherMethod(ev.target.value)}/></Field>}
       <Field label="Observações" wide><input maxLength={500} value={f.notes} onChange={ev => setF({ ...f, notes: ev.target.value })}/></Field>
       <div className="crm-modal-actions"><button type="button" className="crm-btn" onClick={onClose}>Cancelar</button>
-        <button className="crm-btn crm-btn-primary" disabled={busy || !cents || (!finalExpense && cents > e.remainingCents) || (f.method === 'other' && !otherMethod.trim())}>Confirmar</button></div>
+        <button className="crm-btn crm-btn-primary" disabled={!canSubmit}>{isExpense ? 'Confirmar' : partialReceipt ? 'Registrar parcela' : 'Confirmar quitação'}</button></div>
     </form>
   </Modal>
 }

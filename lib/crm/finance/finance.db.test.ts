@@ -115,6 +115,25 @@ describe('Financeiro — banco real descartável', { skip }, () => {
     assert.equal((await post('settle', { entryId: oct.id, amount: '1', settledOn: '2026-10-30', idempotencyKey: randomUUID() }, 409)).error, 'ENTRY_ALREADY_SETTLED')
   })
 
+  it('duas parcelas de R$ 500 registram R$ 1.000 no caixa e mantêm R$ 1.000 em atraso', async () => {
+    const c = await client('Parcelas em atraso')
+    const source = await contract(c, { category: 'marketing_monthly', description: 'Mensalidade em parcelas', amount: '2.000', periodicity: 'monthly', startDate: '2026-10-01', dueDay: 10 })
+    const entry = entriesOf(await view({ month: '2026-10', client: c }), source)[0]
+    assert.equal((await settle(entry.id, '500', '2026-10-15')).remainingCents, 150000)
+    assert.equal((await settle(entry.id, '500', '2026-10-25')).remainingCents, 100000)
+    const current = await view({ month: '2026-10', client: c })
+    const [october, november] = entriesOf(current, source)
+    assert.deepEqual([october.amountCents, october.settledCents, october.remainingCents, october.overdue], [200000, 100000, 100000, true])
+    assert.deepEqual(october.settlements.map((s: Body) => s.amountCents), [50000, 50000])
+    assert.equal(current.kpis.revenueReceivedCashCents, 100000)
+    assert.equal(current.kpis.overdueReceivableCents, 100000)
+    assert.deepEqual([november.amountCents, november.settledCents], [200000, 0])
+    assert.equal((await settle(entry.id, '1.000', '2026-10-30')).remainingCents, 0)
+    const final = await view({ month: '2026-10', client: c })
+    assert.equal(entriesOf(final, source)[0].state, 'settled')
+    assert.equal(final.kpis.overdueReceivableCents, 0)
+  })
+
   it('baixa final de despesa usa o real acima ou abaixo da referência e não muda a recorrência', async () => {
     const s = await expense({ category: 'software', description: 'Ferramenta em dólar fictícia', amount: '120',
       periodicity: 'monthly', startDate: '2026-09-01', generateFrom: '2026-09' })
