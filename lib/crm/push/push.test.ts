@@ -158,11 +158,23 @@ describe('Web Push — configuração e privacidade do aviso', () => {
     assert.deepEqual(notificationText('finance_paid', { expenseLabel: 'Vercel — assinatura', amount: 'R$\u00a0120,70' }),
       { title: 'Pagamento registrado', body: 'Vercel · R$ 120,70' })
     assert.deepEqual(notificationText('finance_received', { fullName: 'Maria Silva', amount: 'R$ 1.920,50' }),
-      { title: 'Pagamento recebido', body: 'Maria · R$ 1.920,50' })
+      { title: 'Pagamento recebido', body: 'Maria Silva · R$ 1.920,50' })
     assert.deepEqual(notificationText('finance_due', { fullName: 'João Silva', amount: 'R$ 99,00', dueDate: '21/12/2026' }),
       { title: 'Cobrança a vencer', body: 'João · R$ 99,00 · vence 21/12' })
     for (const label of ['fulano@example.com', '11923456789', 'https://site.test', 'Fornecedor com 12345']) {
       assert.equal(notificationText('finance_paid', { expenseLabel: label, amount: 'R$ 1,01' }).body, 'R$ 1,01')
+    }
+  })
+  it('recebimentos mantêm nomes que identificam o cliente e abreviam somente os muito longos', () => {
+    for (const client of ['Comida de Vó', 'Black Car BH', 'Gira Motopeças', 'Minds BH']) {
+      const push = buildPushPayload({ kind: 'finance_received', notificationId: UUID_A, deliveryId: UUID_B,
+        secret: 'teste', details: { fullName: client, amount: 'R$ 500,00' } })
+      assert.equal(push.b, client + ' · R$ 500,00')
+    }
+    const long = notificationText('finance_received', { fullName: 'Instituto Mineiro de Perícias e Consultoria Empresarial', amount: 'R$ 500,00' })
+    assert.equal(long.body, 'Instituto Mineiro de Perícias e… · R$ 500,00')
+    for (const client of ['Contato contato@example.com', 'Comida (31) 98888-8888', 'Empresa 12.345.678', 'Loja www.site.com', '<script>']) {
+      assert.equal(notificationText('finance_received', { fullName: client, amount: 'R$ 500,00' }).body, 'R$ 500,00')
     }
   })
   it('recibo: só com o token HMAC da própria entrega', () => {
